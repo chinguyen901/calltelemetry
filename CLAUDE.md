@@ -29,8 +29,8 @@ A few tests require live infrastructure and self-skip otherwise:
 - `internal/postgres/configuration_test.go` needs `CALLTELEMETRY_ADMIN_TEST_DATABASE_URL` pointed at a
   disposable, empty PostgreSQL database (it exercises real migrations/grants).
 - `internal/shaken/verifier_test.go`, `internal/parserapi/shaken_test.go`,
-  `internal/httpapi/shaken_test.go` exercise STIR/SHAKEN JWS/registry parsing against fixtures (no live
-  services needed).
+  `internal/evaluationapi/shaken_test.go` exercise STIR/SHAKEN JWS/registry parsing against fixtures (no
+  live services needed).
 
 Local infra and the four services (see [README.md](README.md#local-environment) for full TLS/policy
 setup, which is required before any of these will serve real requests):
@@ -118,7 +118,7 @@ read-only and never queued. A full queue, a writer crash, or a DB error silently
 — the admission decision to the SBC is never delayed or blocked by audit persistence. The dashboard's
 call totals and history are only as complete as this queue.
 
-### SBC authentication model (`internal/httpapi/access.go`, `internal/adminapi/access.go`)
+### SBC authentication model (`internal/evaluationapi/access.go`, `internal/adminapi/access.go`)
 
 Every service authenticates callers by **client certificate SHA-256 fingerprint**, not by issuer/CN —
 access files (`examples/sbc-access.json`, `examples/admin-access.json`) map a fingerprint to one tenant

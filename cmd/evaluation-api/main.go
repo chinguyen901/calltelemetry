@@ -19,7 +19,7 @@ import (
 	"calltelemetry/internal/detectors/reputation"
 	"calltelemetry/internal/detectors/velocity"
 	"calltelemetry/internal/evaluation"
-	"calltelemetry/internal/httpapi"
+	"calltelemetry/internal/evaluationapi"
 	"calltelemetry/internal/mtls"
 	"calltelemetry/internal/postgres"
 	"calltelemetry/internal/shaken"
@@ -48,7 +48,7 @@ func run(logger *slog.Logger) error {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	access, err := httpapi.LoadAccess(os.Getenv("SBC_ACCESS_FILE"))
+	access, err := evaluationapi.LoadAccess(os.Getenv("SBC_ACCESS_FILE"))
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func run(logger *slog.Logger) error {
 	defer listener.Close()
 
 	server := &http.Server{
-		Handler: httpapi.NewHandler(httpapi.Dependencies{
+		Handler: evaluationapi.NewHandler(evaluationapi.Dependencies{
 			Access: access, CurrentSnapshot: snapshots.Current, Runner: runner, RecordAdmission: audit.Submit,
 		}),
 		TLSConfig:         tlsConfig,

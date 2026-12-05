@@ -376,7 +376,7 @@ Implement each detection function in its own Go package. Start with one deployab
 cmd/
   evaluation-api/               Wires the HTTP API, evaluation runner, and detectors
 internal/
-  httpapi/                      Authenticates and validates SBC requests
+  evaluationapi/                Authenticates and validates SBC requests
   evaluation/                   Defines the detector contract, runs checks, and applies policy
   detectors/
     peerauthorization/          Checks observed peers against trunk configuration

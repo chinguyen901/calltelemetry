@@ -1,5 +1,5 @@
-// Package httpapi exposes the evaluation service's HTTP boundary.
-package httpapi
+// Package evaluationapi exposes the evaluation service's HTTP boundary.
+package evaluationapi
 
 import (
 	"bytes"

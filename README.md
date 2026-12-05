@@ -315,7 +315,7 @@ Use fresh Redis windows for the exact count assertions in the velocity cases. If
 | `dashboard` | Vite and TanStack dashboard |
 | `cmd/sip-parser` | Raw SIP ingest service |
 | `cmd/sipp-lab` | Loopback SIPp capture and scenario assertions |
-| `internal/httpapi` | Client scope, input validation, and request deadlines |
+| `internal/evaluationapi` | Client scope, input validation, and request deadlines |
 | `internal/parserapi` | SBC and trunk profile selection and backend forwarding |
 | `internal/sipparser` | SIP framing, transaction identifiers, and configurable claim extraction |
 | `internal/evaluation` | Call evidence, concurrent execution, and scoring |
