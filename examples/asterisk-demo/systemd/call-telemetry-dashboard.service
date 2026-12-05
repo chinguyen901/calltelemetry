@@ -1,0 +1,17 @@
+[Unit]
+Description=Call Telemetry dashboard API and static UI
+After=network.target
+
+[Service]
+Type=simple
+User=call-telemetry
+Group=call-telemetry
+WorkingDirectory=/opt/call-telemetry
+ExecStart=/opt/call-telemetry/bin/dashboard-api -demo -static /opt/call-telemetry/dashboard
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

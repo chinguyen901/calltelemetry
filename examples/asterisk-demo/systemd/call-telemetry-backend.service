@@ -1,0 +1,19 @@
+[Unit]
+Description=Call Telemetry backend (Asterisk call screening)
+After=network.target redis-server.service
+Wants=redis-server.service
+
+[Service]
+Type=simple
+User=call-telemetry
+Group=call-telemetry
+WorkingDirectory=/opt/call-telemetry
+ExecStart=/opt/call-telemetry/bin/call-telemetry-backend -config /opt/call-telemetry/config/backend.config.json
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/call-telemetry
+
+[Install]
+WantedBy=multi-user.target

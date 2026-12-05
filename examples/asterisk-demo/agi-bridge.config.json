@@ -1,0 +1,6 @@
+{
+  "backend_url": "http://127.0.0.1:9070",
+  "trunk": "asterisk-demo",
+  "transport": "udp",
+  "verstat_header": "X-VerStat"
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "certificate_sha256": "REPLACE_WITH_CLIENT_CERTIFICATE_FINGERPRINT",
+    "tenant_id": "demo",
+    "trunks": ["carrier-a"],
+    "operations": ["admission", "peer_authorization", "reputation", "velocity"],
+    "trust_identity_evidence": true
+  }
+]

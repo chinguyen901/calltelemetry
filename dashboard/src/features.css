@@ -1,0 +1,153 @@
+.trunk-picker {
+  width: min(100%, 218px);
+  flex: 0 0 auto;
+}
+
+.trunk-picker select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feature-page-heading { margin-bottom: 35px; }
+
+.features-panel, .test-panel {
+  padding: 7px 17px 22px;
+}
+
+.features-panel .section-heading, .test-panel .section-heading {
+  padding-inline: 2px;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 3px 0 1px;
+}
+
+.feature-grid li { padding: 11px 15px 8px; }
+.feature-grid li:first-child { padding-inline-start: 2px; }
+.feature-grid li:last-child { padding-inline-end: 2px; }
+.feature-grid li + li { border-inline-start: 1px solid var(--divider); }
+.feature-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feature-summary h3 { font-size: 15px; font-weight: 680; letter-spacing: -.025em; }
+.feature-grid p { color: var(--muted); margin-top: 11px; font-size: 14px; line-height: 1.45; }
+.badge.required { color: #1047a4; background: #e0edff; }
+
+.rules-panel {
+  padding: 7px 16px 18px;
+}
+
+.rules-panel .section-heading { padding-inline: 3px; }
+.rules-panel .button.primary { flex: 0 0 auto; }
+.rules-table { min-width: 0; }
+.rules-table th { padding-block: 12px; }
+.rules-table td { padding-block: 13px; cursor: default; }
+.rules-table td:first-child { width: 19%; }
+.rules-table td:nth-child(2) { width: 25%; }
+.rules-table td:last-child { width: 10%; }
+.rules-table td > code, .test-result code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: #263b58;
+  background: #edf2f8;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+.rule-notice, .rule-access { margin: 0 3px 11px; font-size: 13px; color: var(--muted); }
+.rule-notice { color: #075b34; }
+
+.test-panel { margin-top: var(--stack-gap); }
+.test-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  padding: 0 2px 2px;
+}
+.test-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 12px; }
+.button.test-button { color: var(--blue); border-color: var(--blue); }
+.test-button:disabled { opacity: .65; }
+.rule-field { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 580; }
+.rule-field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 11px;
+  background: var(--paper);
+  border: 1px solid #acbbd0;
+  border-radius: var(--control-radius);
+  color: var(--ink);
+  font-weight: 450;
+}
+.rule-field input::placeholder { color: var(--muted-light); }
+.test-result { padding: 2px 0 2px 18px; border-inline-start: 1px solid var(--divider); min-height: 68px; }
+.test-result h3 { font-size: 16px; }
+.test-result p { margin-top: 6px; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.test-result ul { list-style: none; display: grid; gap: 6px; padding: 0; margin: 7px 0 0; }
+.test-result li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; font-size: 13px; }
+
+.rule-dialog {
+  width: min(calc(100% - 24px), 530px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 22px;
+  color: var(--ink);
+  box-shadow: 0 12px 50px #101b2c38;
+}
+.rule-dialog::backdrop { background: #101b2c73; }
+.rule-dialog .detail-header p { margin-top: 4px; }
+.rule-editor-form { margin-top: 18px; }
+.rule-editor-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 11px; }
+.rule-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.rule-field-row .select-wrap select { padding-inline-start: 11px; }
+.rule-help { color: var(--muted); line-height: 1.42; font-size: 13px; }
+.enable-rule { display: flex; align-items: center; width: fit-content; gap: 7px; font-weight: 540; font-size: 14px; }
+.enable-rule input { width: 17px; height: 17px; accent-color: var(--blue); }
+.rule-editor-actions { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.rule-editor-actions button:disabled { opacity: .72; }
+.rule-error, .test-result .rule-error { color: #a51721; font-size: 13px; margin-top: 8px; }
+
+@media (max-width: 1150px) {
+  .feature-summary { gap: 5px; }
+  .feature-summary h3 { flex: 1; min-width: 110px; }
+  .feature-grid li { padding-inline: 11px; }
+}
+
+@media (max-width: 900px) {
+  .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feature-grid li { padding: 8px 12px; }
+  .feature-grid li:first-child, .feature-grid li:nth-child(3) { padding-inline-start: 2px; }
+  .feature-grid li:nth-child(3) { border-inline-start: 0; }
+  .feature-grid li:nth-child(n+3) { border-top: 1px solid var(--divider); }
+  .feature-summary h3 { min-width: auto; flex: 0 1 auto; }
+  .test-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .test-result { border-inline-start: 0; border-top: 1px solid var(--divider); min-height: 57px; padding: 12px 0 0; }
+}
+
+@media (max-width: 690px) {
+  .feature-page-heading { margin-bottom: 18px; overflow-wrap: anywhere; }
+  .features-panel, .rules-panel, .test-panel { padding-inline: 10px; }
+  .feature-summary h3 { font-size: 13px; }
+  .feature-grid p { font-size: 12px; }
+  .rules-panel .section-heading { align-items: flex-start; }
+  .rules-panel .section-heading p { overflow-wrap: anywhere; }
+  .rules-panel .button.primary { gap: 4px; padding-inline: 8px; }
+  .rules-table th, .rules-table td { padding-inline: 4px; }
+  .rules-table th:first-child, .rules-table td:first-child { display: none; }
+  .rules-table th:nth-child(4), .rules-table th:nth-child(5),
+  .rules-table td:nth-child(4), .rules-table td:nth-child(5) { display: table-cell; }
+  .rules-table th:nth-child(2) { width: 31%; border-radius: 8px 0 0 8px; }
+  .rules-table th:nth-child(3) { width: auto; }
+  .rules-table th:nth-child(4) { width: 57px; }
+  .rules-table th:nth-child(5) { width: 49px; }
+  .rules-table td > code { font-size: 11px; }
+  .rules-table td { padding-block: 8px; }
+  .rules-table td .badge { padding-inline: 3px; white-space: nowrap; }
+  .rules-table td:last-child .text-button { padding-inline: 0; font-size: 12px; }
+  .test-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .test-button { justify-self: start; }
+  .rule-field input { min-height: 41px; font-size: 13px; }
+  .rule-field-row { grid-template-columns: minmax(0, 1fr); }
+}

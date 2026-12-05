@@ -1,0 +1,11 @@
+/.tools/
+/.cache/
+/.local/
+/bin/
+/.env
+*.exe
+*.test
+coverage.out
+/examples/asterisk-demo/blacklist.json
+/examples/asterisk-demo/*_errors.log
+/dist/

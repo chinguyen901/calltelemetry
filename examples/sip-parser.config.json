@@ -1,0 +1,38 @@
+{
+  "listen_address": "127.0.0.1:8081",
+  "tls": {
+    "certificate_file": "server.pem",
+    "key_file": "server.key",
+    "ca_file": "ca.pem"
+  },
+  "call_centers": [
+    {
+      "id": "demo",
+      "backend": {
+        "origin": "https://127.0.0.1:8080",
+        "tls": {
+          "certificate_file": "parser-demo.pem",
+          "key_file": "parser-demo.key",
+          "ca_file": "ca.pem"
+        }
+      },
+      "trunks": {
+        "carrier-a": {
+          "method": "standard",
+          "options": {
+            "caller_sources": ["from"],
+            "called_sources": ["request-uri", "to"],
+            "domain_sources": ["request-uri", "from", "to"]
+          }
+        }
+      },
+      "sbcs": [
+        {
+          "certificate_sha256": "REPLACE_WITH_SBC_CLIENT_CERTIFICATE_FINGERPRINT",
+          "trunks": ["carrier-a"],
+          "trust_identity_evidence": false
+        }
+      ]
+    }
+  ]
+}

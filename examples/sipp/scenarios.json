@@ -1,0 +1,319 @@
+[
+  {
+    "name": "clean",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "+12025550101"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "peer_authorization",
+        "check_status": "clear"
+      }
+    ]
+  },
+  {
+    "name": "wrong-peer",
+    "trunk": "sipp-lab",
+    "source_ip": "198.51.100.20",
+    "invites": [
+      {
+        "caller": "+12025550104"
+      }
+    ],
+    "expect": [
+      {
+        "action": "reject",
+        "risk_score": 70,
+        "check": "peer_authorization",
+        "check_status": "match",
+        "reason": "PEER_UNAUTHORIZED"
+      }
+    ]
+  },
+  {
+    "name": "peer-reputation",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.77",
+    "invites": [
+      {
+        "caller": "+12025550102"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 25,
+        "check": "reputation",
+        "check_status": "match",
+        "reason": "PEER_IP_REPUTATION_MATCH"
+      }
+    ]
+  },
+  {
+    "name": "confirmed-fraud",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "+12025550124"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 45,
+        "check": "reputation",
+        "check_status": "match",
+        "reason": "CLAIMED_NUMBER_CONFIRMED_FRAUD"
+      }
+    ]
+  },
+  {
+    "name": "domain-reputation",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "+12025550103",
+        "domain": "flagged-origin.example"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 15,
+        "check": "reputation",
+        "check_status": "match",
+        "reason": "CLAIMED_SIP_DOMAIN_REPUTATION_MATCH"
+      }
+    ]
+  },
+  {
+    "name": "asserted-identity-claim",
+    "trunk": "sipp-pai",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "anonymous",
+        "asserted_caller": "+12025550124"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 45,
+        "check": "reputation",
+        "check_status": "match",
+        "reason": "CLAIMED_NUMBER_CONFIRMED_FRAUD"
+      }
+    ]
+  },
+  {
+    "name": "privacy",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "+12025550124",
+        "privacy": "id"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "reputation",
+        "check_status": "clear",
+        "reason": "CALLER_NUMBER_MISSING"
+      }
+    ]
+  },
+  {
+    "name": "identity-verified",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "identity": {
+      "status": "verified",
+      "attestation": "A",
+      "verified_ani_e164": "+12025550105"
+    },
+    "invites": [
+      {
+        "caller": "+12025550105"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "identity",
+        "check_status": "clear"
+      }
+    ]
+  },
+  {
+    "name": "identity-failed",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "identity": {
+      "status": "failed"
+    },
+    "invites": [
+      {
+        "caller": "+12025550106"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 30,
+        "check": "identity",
+        "check_status": "match",
+        "reason": "IDENTITY_VERIFICATION_FAILED"
+      }
+    ]
+  },
+  {
+    "name": "identity-mismatch",
+    "trunk": "sipp-lab",
+    "source_ip": "203.0.113.20",
+    "identity": {
+      "status": "verified",
+      "attestation": "A",
+      "verified_ani_e164": "+12025550108"
+    },
+    "invites": [
+      {
+        "caller": "+12025550107"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": 15,
+        "check": "identity",
+        "check_status": "match",
+        "reason": "VERIFIED_NUMBER_MISMATCH"
+      }
+    ]
+  },
+  {
+    "name": "identity-required-missing",
+    "trunk": "sipp-strict-id",
+    "source_ip": "203.0.113.20",
+    "invites": [
+      {
+        "caller": "+12025550109"
+      }
+    ],
+    "expect": [
+      {
+        "action": "verify",
+        "risk_score": null,
+        "check": "identity",
+        "check_status": "unavailable",
+        "reason": "REQUIRED_CHECK_UNAVAILABLE",
+        "status": "partial"
+      }
+    ]
+  },
+  {
+    "name": "caller-velocity",
+    "trunk": "sipp-velocity",
+    "source_ip": "203.0.113.51",
+    "invites": [
+      {
+        "caller": "+12025550151"
+      },
+      {
+        "caller": "+12025550151"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "velocity",
+        "check_status": "clear",
+        "caller_10s": 1,
+        "peer_60s": 1
+      },
+      {
+        "action": "verify",
+        "risk_score": 20,
+        "check": "velocity",
+        "check_status": "match",
+        "reason": "CLAIMED_CALLER_RATE_HIGH",
+        "caller_10s": 2,
+        "peer_60s": 2
+      }
+    ]
+  },
+  {
+    "name": "peer-velocity",
+    "trunk": "sipp-velocity",
+    "source_ip": "203.0.113.52",
+    "invites": [
+      {
+        "caller": "+12025550152"
+      },
+      {
+        "caller": "+12025550153"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "velocity",
+        "check_status": "clear",
+        "caller_10s": 1,
+        "peer_60s": 1
+      },
+      {
+        "action": "verify",
+        "risk_score": 20,
+        "check": "velocity",
+        "check_status": "match",
+        "reason": "PEER_CALL_RATE_HIGH",
+        "caller_10s": 1,
+        "peer_60s": 2
+      }
+    ]
+  },
+  {
+    "name": "retransmission",
+    "trunk": "sipp-velocity",
+    "source_ip": "203.0.113.53",
+    "replay": true,
+    "invites": [
+      {
+        "caller": "+12025550154"
+      }
+    ],
+    "expect": [
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "velocity",
+        "check_status": "clear",
+        "caller_10s": 1,
+        "peer_60s": 1
+      },
+      {
+        "action": "allow",
+        "risk_score": 0,
+        "check": "velocity",
+        "check_status": "clear",
+        "caller_10s": 1,
+        "peer_60s": 1
+      }
+    ]
+  }
+]

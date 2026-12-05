@@ -1,0 +1,16 @@
+{
+  "profiles": {
+    "us-sti-pa": {
+      "ca_list_url": "https://authenticate-api.iconectiv.com/api/v1/ca-list/20311209",
+      "crl_url": "https://authenticate-api.iconectiv.com/download/v1/crl/20311209",
+      "pa_roots_file": "us-sti-pa-roots.pem"
+    }
+  },
+  "trunks": [
+    {
+      "tenant_id": "demo",
+      "trunk_id": "carrier-a",
+      "profile": "us-sti-pa"
+    }
+  ]
+}
