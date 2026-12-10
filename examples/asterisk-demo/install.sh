@@ -17,9 +17,30 @@ INSTALL_DIR=/opt/call-telemetry
 AGI_BIN_DIR=${AGI_BIN_DIR:-/usr/share/asterisk/agi-bin}
 PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+echo "==> Stopping services from any previous install (so their binaries aren't busy)"
+systemctl stop call-telemetry-backend call-telemetry-dashboard 2>/dev/null || true
+
 echo "==> Installing to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
-cp -r "$PACKAGE_DIR/bin" "$PACKAGE_DIR/config" "$PACKAGE_DIR/dashboard" "$PACKAGE_DIR/scenarios" "$INSTALL_DIR/"
+# dashboard/'s JS/CSS filenames are content-hashed by the build, so a plain
+# "cp -r" over an existing install would just add each new build's files
+# without ever removing the previous build's — rm it first so stale bundles
+# don't accumulate forever across repeated deploys.
+rm -rf "$INSTALL_DIR/dashboard"
+cp -r "$PACKAGE_DIR/bin" "$PACKAGE_DIR/dashboard" "$PACKAGE_DIR/scenarios" "$INSTALL_DIR/"
+mkdir -p "$INSTALL_DIR/config"
+cp "$PACKAGE_DIR/config/backend.config.json" "$PACKAGE_DIR/config/agi-bridge.json" "$INSTALL_DIR/config/"
+
+# blacklist.json is live data (hậu kiểm entries, plus anything another
+# service like ScamGuard has pushed via POST /v1/blacklist/*) — seed it from
+# the package only on a brand-new install. Re-running install.sh after a
+# code update must never reset it back to the packaged starting data.
+if [ -f "$INSTALL_DIR/config/blacklist.json" ]; then
+  echo "==> blacklist.json already exists at $INSTALL_DIR/config/blacklist.json — leaving it as-is"
+else
+  echo "==> Seeding initial blacklist.json (first install only)"
+  cp "$PACKAGE_DIR/config/blacklist.json" "$INSTALL_DIR/config/blacklist.json"
+fi
 
 id -u call-telemetry >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin call-telemetry
 chown -R call-telemetry:call-telemetry "$INSTALL_DIR"

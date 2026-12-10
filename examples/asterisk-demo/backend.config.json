@@ -2,6 +2,7 @@
   "listen_address": "127.0.0.1:9070",
   "redis_address": "127.0.0.1:6379",
   "dashboard_url": "http://127.0.0.1:8090/api/dashboard/telemetry",
+  "additional_report_urls": [],
   "blacklist": {
     "file": "blacklist.json",
     "public_feed_url": "",
@@ -11,6 +12,14 @@
     "window_seconds": 60,
     "caller_limit": 10,
     "ip_limit": 30
+  },
+  "instance_fraud": {
+    "window_seconds": 60,
+    "distinct_caller_limit": 3
+  },
+  "scoring": {
+    "verify_at": 30,
+    "warning_at": 70
   },
   "duration": {
     "min_seconds": 1.5,

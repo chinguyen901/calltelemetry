@@ -73,17 +73,22 @@ automatically, no extra networking setup needed.
 ## 5. Run each check with SIPp
 
 From `examples/asterisk-demo/`, one scenario per check (each sends one INVITE, waits, then
-hangs up on its own):
+hangs up on its own). SIPp injection CSVs live under `scenarios/`; see
+[run-all-checks.sh](run-all-checks.sh) for the complete, runnable set (every check the
+backend has, including attestation, device-instance fraud, and a Via-chain demo), or
+[TESTING.md](TESTING.md) for a short per-feature reference table, or
+[TELEMETRY_SCHEMA.md](TELEMETRY_SCHEMA.md) for a field-by-field reference of the JSON the backend
+reports (useful when another service needs to consume it) — the highlights:
 
 ```sh
-sipp -sf invite.xml -inf clean.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
-sipp -sf invite.xml -inf bad-ua.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
-sipp -sf invite-short.xml -inf short-duration.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
-sipp -sf invite.xml -inf verstat-failed.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
+sipp -sf invite.xml -inf scenarios/clean.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
+sipp -sf invite.xml -inf scenarios/bad-ua.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
+sipp -sf invite-short.xml -inf scenarios/short-duration.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
+sipp -sf invite.xml -inf scenarios/verstat-failed.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1
 
-# Call-rate check: 15 rapid calls reusing clean.csv's single caller number and
-# SIPp's own source IP (default caller_limit is 10 per 60s window).
-sipp -sf invite.xml -inf clean.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 15 -r 20 -l 15
+# Call-rate check: 11 rapid calls reusing the same caller number (default
+# caller_limit is 10 per 60s window).
+sipp -sf invite.xml -inf scenarios/caller-rate-burst.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 11 -r 15 -l 11
 ```
 
 Each CSV's injection file starts with a `SEQUENTIAL` declaration line (required by SIPp);
@@ -94,29 +99,29 @@ of a CSV-driven value.
 
 | Scenario | Check | Expected |
 | --- | --- | --- |
-| `clean.csv` | Nothing matches | `alert_lvl: low`, all checks `clear` |
-| `bad-ua.csv` | User-Agent `friendly-scanner` | `SUSPICIOUS_USER_AGENT`, `alert_lvl: medium` |
-| `short-duration.csv` | Call hangs up after ~0.3s (below the 1.5s minimum) | `ABNORMAL_DURATION` added once the `end` event arrives |
-| `verstat-failed.csv` | `X-VerStat: TN-Validation-Failed` | `VERSTAT_FAILED`, `alert_lvl: high` |
-| 15x `clean.csv` | Same caller number and source IP 15 times inside 60s | `CALLER_RATE_HIGH` / `SOURCE_IP_RATE_HIGH` from the 11th call onward |
+| `scenarios/clean.csv` | Nothing matches | `alert_lvl: allow`, all checks `clear` |
+| `scenarios/bad-ua.csv` | User-Agent `friendly-scanner` | `SUSPICIOUS_USER_AGENT`, `alert_lvl: allow` (score 20, below the verify threshold alone) |
+| `scenarios/short-duration.csv` | Call hangs up after ~0.3s (below the 1.5s minimum) | `ABNORMAL_DURATION` added once the `end` event arrives |
+| `scenarios/verstat-failed.csv` | `X-VerStat: TN-Validation-Failed` | `VERSTAT_FAILED`, `alert_lvl: verify` |
+| 11x `scenarios/caller-rate-burst.csv` | Same caller number 11 times inside 60s | `CALLER_RATE_HIGH` on the 11th call |
 
 Watch the dashboard's **Telemetry** page (polls every 4 seconds) or `call-telemetry-backend`'s
 own stderr logs while each scenario runs.
 
 ## 6. Demonstrate the number blacklist "hậu kiểm" workflow
 
-`blacklisted.csv` uses caller `1099`, not yet blacklisted — run it first and note it comes
-back `low`. Then confirm the number as fraud after manual review and re-run the exact same
-scenario:
+`scenarios/blacklisted.csv` uses caller `1099`, not yet blacklisted — run it first and note
+it comes back `allow`. Then confirm the number as fraud after manual review and re-run the
+exact same scenario:
 
 ```sh
-sipp -sf invite.xml -inf blacklisted.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1   # first pass: low
+sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1   # first pass: allow
 
 curl -X POST http://127.0.0.1:9070/v1/blacklist/numbers \
   -H 'Content-Type: application/json' \
   -d '{"number": "1099", "reason": "confirmed during manual review"}'
 
-sipp -sf invite.xml -inf blacklisted.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1   # second pass: high, NUMBER_BLACKLIST_MATCH
+sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p 5061 127.0.0.1:5060 -m 1   # second pass: warning, NUMBER_BLACKLIST_MATCH
 ```
 
 The same workflow applies to networks via `POST /v1/blacklist/networks` with

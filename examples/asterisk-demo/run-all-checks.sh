@@ -1,47 +1,68 @@
 #!/usr/bin/env bash
-# Reference commands for all 8 checks — copy-paste any line, or run the whole
-# file. Assumes Asterisk is listening on 127.0.0.1:5060 and the backend's
-# blacklist API is on 127.0.0.1:9070 (see ../DEPLOY.md if your VM differs).
+# Reference commands for every check call_telemetry_backend runs — copy-paste
+# any block, or run the whole file. Run this ON the same host as Asterisk and
+# call-telemetry-backend (loopback source IPs like 127.0.0.2/.6/.9 only work
+# when SIPp shares a network namespace with Asterisk; see ../DEPLOY.md if
+# Asterisk lives on a separate VM — copy this script + ./scenarios/ there and
+# run it over SSH instead of trying to spoof those addresses remotely).
 # Requires pjsip.conf's identify match to cover 127.0.0.0/8 (already set in
-# this file) so the IP-based tests below (using 127.0.0.2 / .6) are accepted.
+# this file's pjsip.conf) so the IP-based tests below are accepted.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+port=6000
+next_port() { port=$((port + 1)); echo "$port"; }
 
-echo "### 1) Clean baseline -> expect low, all checks clear ###"
-sipp -sf invite.xml -inf clean.csv -i 127.0.0.1 -p 6001 127.0.0.1:5060 -m 1
+echo "### 1) Clean baseline -> expect allow, all checks clear ###"
+sipp -sf invite.xml -inf scenarios/clean.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 2) STIR/SHAKEN verstat failed -> expect high, VERSTAT_FAILED ###"
-sipp -sf invite.xml -inf verstat-failed.csv -i 127.0.0.1 -p 6002 127.0.0.1:5060 -m 1
+echo "### 2) STIR/SHAKEN verstat failed (dedicated X-VerStat header) -> expect verify, VERSTAT_FAILED ###"
+sipp -sf invite.xml -inf scenarios/verstat-failed.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 3) Suspicious User-Agent -> expect medium, SUSPICIOUS_USER_AGENT ###"
-sipp -sf invite.xml -inf bad-ua.csv -i 127.0.0.1 -p 6003 127.0.0.1:5060 -m 1
+echo "### 3) Same verstat check, fallback path (carrier embeds verstat= in the From header instead of X-VerStat) -> expect verify, VERSTAT_FAILED ###"
+sipp -sf invite-verstat-in-from.xml -inf scenarios/verstat-failed.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 4) Abnormal call duration -> expect medium, ABNORMAL_DURATION ###"
-sipp -sf invite-short.xml -inf short-duration.csv -i 127.0.0.1 -p 6004 127.0.0.1:5060 -m 1
+echo "### 4) Suspicious User-Agent -> expect allow (score 20, below the verify threshold alone), SUSPICIOUS_USER_AGENT ###"
+sipp -sf invite.xml -inf scenarios/bad-ua.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 5a) Number blacklist, pass 1 (not yet listed) -> expect low ###"
-sipp -sf invite.xml -inf blacklisted.csv -i 127.0.0.1 -p 6005 127.0.0.1:5060 -m 1
-echo "### 5b) Confirm caller 1099 as fraud (the hau kiem step) ###"
+echo "### 5) Abnormal call duration (hangs up in ~0.3s) -> expect allow, ABNORMAL_DURATION ###"
+sipp -sf invite-short.xml -inf scenarios/short-duration.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
+
+echo "### 6) Attestation gateway (P-Attestation-Indicator: C) -> expect allow, ATTESTATION_GATEWAY ###"
+sipp -sf invite-attestation.xml -inf scenarios/attestation-gateway.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
+
+echo "### 7) Device instance fraud: 4 calls, same +sip.instance, 4 distinct callers, limit=3 -> expect the 4th flagged INSTANCE_MULTIPLE_CALLERS ###"
+sipp -sf invite-attestation.xml -inf scenarios/instance-fraud.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 4 -r 5 -l 4
+
+echo "### 8) Synthetic 2-hop Via chain -> expect via_count: 2 in the normalized/raw details (no finding of its own) ###"
+sipp -sf invite-multihop-demo.xml -inf scenarios/multihop-demo.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
+
+echo "### 9a) Number blacklist, pass 1 (1099 not yet listed) -> expect allow ###"
+sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
+echo "### 9b) Confirm caller 1099 as fraud (the hau kiem step) ###"
 curl -s -X POST http://127.0.0.1:9070/v1/blacklist/numbers \
   -H 'Content-Type: application/json' -d '{"number":"1099","reason":"confirmed during manual review"}'; echo
-echo "### 5c) Number blacklist, pass 2 -> expect high, NUMBER_BLACKLIST_MATCH ###"
-sipp -sf invite.xml -inf blacklisted.csv -i 127.0.0.1 -p 6006 127.0.0.1:5060 -m 1
+echo "### 9c) Number blacklist, pass 2 -> expect warning, NUMBER_BLACKLIST_MATCH ###"
+sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 6a) Source IP blacklist, pass 1 (127.0.0.2, not yet listed) -> expect low ###"
-sipp -sf invite.xml -inf ip-blacklist-test.csv -i 127.0.0.2 -p 6007 127.0.0.1:5060 -m 1
-echo "### 6b) Confirm network 127.0.0.2/32 as fraud ###"
+echo "### 10a) Source IP blacklist, pass 1 (127.0.0.2 not yet listed) -> expect allow ###"
+sipp -sf invite.xml -inf scenarios/ip-blacklist-test.csv -i 127.0.0.2 -p "$(next_port)" 127.0.0.1:5060 -m 1
+echo "### 10b) Confirm network 127.0.0.2/32 as fraud ###"
 curl -s -X POST http://127.0.0.1:9070/v1/blacklist/networks \
   -H 'Content-Type: application/json' -d '{"network":"127.0.0.2/32","reason":"confirmed during manual review"}'; echo
-echo "### 6c) Source IP blacklist, pass 2 -> expect high, SOURCE_IP_BLACKLIST_MATCH ###"
-sipp -sf invite.xml -inf ip-blacklist-test.csv -i 127.0.0.2 -p 6008 127.0.0.1:5060 -m 1
+echo "### 10c) Source IP blacklist, pass 2 -> expect warning, SOURCE_IP_BLACKLIST_MATCH ###"
+sipp -sf invite.xml -inf scenarios/ip-blacklist-test.csv -i 127.0.0.2 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
-echo "### 7) Call rate by CALLER NUMBER: 11 calls, same number, limit=10 -> expect the 11th flagged CALLER_RATE_HIGH ###"
-printf 'SEQUENTIAL\n9010;100;Generic Softphone 2.1;TN-Validation-Passed\n' > /tmp/caller-rate.csv
-sipp -sf invite.xml -inf /tmp/caller-rate.csv -i 127.0.0.1 -p 6010 127.0.0.1:5060 -m 11 -r 15 -l 11
+echo "### 11) Call rate by CALLER NUMBER: 11 calls, same number, limit=10 -> expect the 11th flagged CALLER_RATE_HIGH ###"
+sipp -sf invite.xml -inf scenarios/caller-rate-burst.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 11 -r 15 -l 11
 
-echo "### 8) Call rate by SOURCE IP: 32 calls, 32 distinct numbers, limit=30 -> expect calls 31-32 flagged SOURCE_IP_RATE_HIGH (no CALLER_RATE_HIGH) ###"
-sipp -sf invite.xml -inf ip-rate-burst.csv -i 127.0.0.6 -p 6020 127.0.0.1:5060 -m 32 -r 30 -l 32
+echo "### 12) Call rate by SOURCE IP: 32 calls, 32 distinct numbers, limit=30 -> expect calls 31-32 flagged SOURCE_IP_RATE_HIGH (no CALLER_RATE_HIGH) ###"
+sipp -sf invite.xml -inf scenarios/ip-rate-burst.csv -i 127.0.0.9 -p "$(next_port)" 127.0.0.1:5060 -m 32 -r 30 -l 32
+
+echo "### 13) Composite: 1 call tripping blacklist (number + the 127.0.0.2 network from #10) + verstat(fallback) + attestation + User-Agent + short duration at once ###"
+curl -s -X POST http://127.0.0.1:9070/v1/blacklist/numbers \
+  -H 'Content-Type: application/json' -d '{"number":"+12178637204","reason":"confirmed during manual review"}'; echo
+sipp -sf invite-full-demo.xml -inf scenarios/full-demo.csv -i 127.0.0.2 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
 echo
 echo "### Check results ###"
-curl -s "http://127.0.0.1:8090/api/dashboard/telemetry?limit=50"
+curl -s "http://127.0.0.1:8090/api/dashboard/telemetry?limit=200"

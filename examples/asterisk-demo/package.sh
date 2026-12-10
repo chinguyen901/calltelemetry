@@ -31,8 +31,11 @@ cp -r "$repo_root/dashboard/dist" "$out/dashboard"
 echo "==> Copying configuration and SIPp scenarios"
 cp "$demo_dir/backend.config.json" "$out/config/backend.config.json"
 cp "$demo_dir/agi-bridge.config.json" "$out/config/agi-bridge.json"
+# install.sh only uses this to seed a brand-new install — it never overwrites
+# a target VM's existing blacklist.json (see install.sh for why).
+cp "$demo_dir/blacklist.json" "$out/config/blacklist.json"
 cp "$demo_dir/pjsip.conf" "$demo_dir/extensions.conf" "$out/asterisk/"
-cp "$demo_dir"/invite*.xml "$demo_dir"/*.csv "$out/scenarios/"
+cp "$demo_dir"/invite*.xml "$demo_dir"/scenarios/*.csv "$out/scenarios/"
 cp "$demo_dir/systemd/"*.service "$out/systemd/"
 cp "$demo_dir/install.sh" "$out/install.sh"
 cp "$demo_dir/DEPLOY.md" "$out/README.md"

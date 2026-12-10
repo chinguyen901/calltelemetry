@@ -11,6 +11,7 @@ Call-ID: [call_id]
 CSeq: 1 INVITE
 Contact: <sip:[field0]@[local_ip]:[local_port]>
 Max-Forwards: 70
+P-Asserted-Identity: <sip:[field0]@[local_ip]>
 User-Agent: [field2]
 X-VerStat: [field3]
 Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
