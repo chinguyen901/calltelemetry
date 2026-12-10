@@ -18,9 +18,9 @@ type Window struct {
 }
 
 type Counts struct {
-	Allow  int64 `json:"allow"`
-	Verify int64 `json:"verify"`
-	Reject int64 `json:"reject"`
+	Allow   int64 `json:"allow"`
+	Verify  int64 `json:"verify"`
+	Warning int64 `json:"warning"`
 }
 
 func (c *Counts) Add(action string, count int64) {
@@ -29,8 +29,8 @@ func (c *Counts) Add(action string, count int64) {
 		c.Allow += count
 	case "verify":
 		c.Verify += count
-	case "reject":
-		c.Reject += count
+	case "warning":
+		c.Warning += count
 	}
 }
 
@@ -95,22 +95,29 @@ type Status struct {
 	Tenant    string    `json:"tenant"`
 	Audit     string    `json:"audit"`
 	Evaluator string    `json:"evaluator"`
+	Telemetry string    `json:"telemetry,omitempty"`
+	Cache     string    `json:"cache,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 }
 
 type Config struct {
-	Mode, Tenant   string
-	Source         Source
-	Rules          RuleStore
-	Telemetry      *TelemetryStore
-	CheckEvaluator func(context.Context) string
-	Logger         *slog.Logger
+	Mode, Tenant          string
+	Source                Source
+	Rules                 RuleStore
+	Telemetry             *TelemetryStore
+	Blacklist             BlacklistSource
+	BackendConfig         BackendConfigSource
+	CheckEvaluator        func(context.Context) string
+	CheckTelemetryBackend func(context.Context) (telemetry, cache string)
+	Logger                *slog.Logger
 }
 
 func NewHandler(config Config) http.Handler {
 	mux := http.NewServeMux()
 	config.registerRuleRoutes(mux)
 	config.registerTelemetryRoutes(mux)
+	config.registerBlacklistRoutes(mux)
+	config.registerBackendConfigRoutes(mux)
 	mux.HandleFunc("GET /api/dashboard/overview", func(w http.ResponseWriter, r *http.Request) {
 		window, ok := requestWindow(r)
 		if !ok {
@@ -131,7 +138,8 @@ func NewHandler(config Config) http.Handler {
 	})
 	mux.HandleFunc("GET /api/dashboard/status", func(w http.ResponseWriter, r *http.Request) {
 		result := Status{Mode: config.Mode, Tenant: config.Tenant, Audit: "sample", Evaluator: "sample"}
-		if config.Mode == "live" {
+		switch config.Mode {
+		case "live":
 			evaluator := make(chan string, 1)
 			go func() { evaluator <- config.CheckEvaluator(r.Context()) }()
 			result.Audit = "ready"
@@ -140,6 +148,11 @@ func NewHandler(config Config) http.Handler {
 				result.Audit = "unavailable"
 			}
 			result.Evaluator = <-evaluator
+		case "telemetry":
+			result.Audit, result.Evaluator = "", ""
+			if config.CheckTelemetryBackend != nil {
+				result.Telemetry, result.Cache = config.CheckTelemetryBackend(r.Context())
+			}
 		}
 		result.CheckedAt = time.Now().UTC()
 		writeJSON(w, http.StatusOK, result)
@@ -184,7 +197,7 @@ func requestFilter(r *http.Request) (Filter, bool) {
 	page, validPage := positive(query.Get("page"), 1, 10_000)
 	limit, validLimit := positive(query.Get("limit"), 20, 50)
 	action := query.Get("action")
-	validAction := action == "" || action == "allow" || action == "verify" || action == "reject"
+	validAction := action == "" || action == "allow" || action == "verify" || action == "warning"
 	search := strings.TrimSpace(query.Get("q"))
 	return Filter{Window: window, Action: action, Search: search, Page: page, Limit: limit},
 		validWindow && validPage && validLimit && validAction && len(search) <= 512 && !strings.ContainsRune(search, 0)

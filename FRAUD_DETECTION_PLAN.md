@@ -87,7 +87,7 @@ Allow
 
 Verify
 
-Reject
+Warning
 
 The SBC sends one normalized INVITE observation to the Go service and applies the returned decision. Feed ingestion, DNS/RDAP enrichment, traceroute and fraud investigations run outside the admission path. See [Go backend design](#10-go-backend-design) for the HTTP contract and timing.
 
@@ -209,7 +209,7 @@ The initial engine should be rule-based and explainable. A proposed scoring prof
 
 The weights are starting hypotheses, not calibrated probabilities. Related signals should not be double-counted.
 
-Reject only when supported by high-confidence evidence and an approved enforcement policy.
+Warning only when supported by high-confidence evidence and an approved enforcement policy.
 
 A significant architectural improvement is to distinguish **transport authorization** from **fraud scoring**. Unknown or unauthorized SIP sources can be rejected by the SBC security policy, while suspicious calls arriving over legitimate carrier trunks may be sent to IVR verification or a monitored agent queue.
 
@@ -277,7 +277,7 @@ The database section above is the reference design. Before production, validate 
 
 | `function` | Runs | Result |
 |---|---|---|
-| `admission` | The configured admission checks in parallel. Start with peer authorization and reputation, then enable velocity and identity checks as their data becomes available. | `allow`, `verify`, or `reject` plus the evidence used for the decision |
+| `admission` | The configured admission checks in parallel. Start with peer authorization and reputation, then enable velocity and identity checks as their data becomes available. | `allow`, `verify`, or `warning` plus the evidence used for the decision |
 | `peer_authorization` | The observed socket peer and transport against the selected trunk policy | A check result |
 | `reputation` | Cached indicators for the observed peer, claimed number, and relevant domains | A check result |
 | `velocity` | A read of the current behavior counters once Redis is enabled | A check result |
@@ -336,8 +336,8 @@ An HTTP `200` carries a completed evaluation or a final admission decision based
 
 | Condition | Decision |
 |---|---|
-| Required evidence available | Apply the configured rules and thresholds to choose `allow`, `verify`, or `reject`. Optional misses are reported with the result. |
-| Required check times out or is unavailable | Default to `verify` for an authorized peer. An independently confirmed match on an explicit, approved hard-reject rule can still return `reject`. |
+| Required evidence available | Apply the configured rules and thresholds to choose `allow`, `verify`, or `warning`. Optional misses are reported with the result. |
+| Required check times out or is unavailable | Default to `verify` for an authorized peer. An independently confirmed match on an explicit, approved hard-warning rule can still return `warning`. |
 | Backend overloaded, unreachable, or the caller's deadline expires | The SBC enforces its local peer policy and sends an authorized call to its configured verification route. |
 
 Example response when the policy requires velocity and that check times out:

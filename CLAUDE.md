@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Authenticated SIP ingress risk evaluation for an SBC (session border controller). A call center's SBC
 forwards INVITE metadata (never the real caller's true origin — only what the SBC itself observed) to a
 Go evaluation service, which runs independent fraud/risk detectors concurrently and returns a proposed
-`allow` / `verify` / `reject` decision within a bounded time budget. The SBC always owns the final
+`allow` / `verify` / `warning` decision within a bounded time budget. The SBC always owns the final
 routing decision. See [README.md](README.md) for full operational setup (TLS/mTLS certs, policy
 examples, SIPp lab) and [FRAUD_DETECTION_PLAN.md](FRAUD_DETECTION_PLAN.md) for the original design
 rationale, including why claimed identity, authentication, and ingress evidence are modeled as distinct

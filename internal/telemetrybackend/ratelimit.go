@@ -58,6 +58,19 @@ func (r RateLimiter) Counts(ctx context.Context, caller, sourceIP, callID string
 	return callerCount, ipCount, nil
 }
 
+// Ping reports whether the Redis store backing this rate limiter (and
+// InstanceGuard, which shares the same client) is reachable, for the
+// backend's own health check.
+func (r RateLimiter) Ping(ctx context.Context) string {
+	if r.Client == nil {
+		return "not_configured"
+	}
+	if err := r.Client.Ping(ctx).Err(); err != nil {
+		return "unavailable"
+	}
+	return "ready"
+}
+
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])

@@ -45,7 +45,7 @@ function humanize(value: string) {
   return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(' ')
 }
 
-const decisionIcons: Record<Action, LucideIcon> = { allow: Check, verify: AlertCircle, reject: X }
+const decisionIcons: Record<Action, LucideIcon> = { allow: Check, verify: AlertCircle, warning: X }
 
 export function DecisionBadge({ action }: { action: Action }) {
   const Icon = decisionIcons[action]

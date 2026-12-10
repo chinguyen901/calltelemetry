@@ -9,7 +9,7 @@ const hours = new Intl.DateTimeFormat('en-GB', {
 const days = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })
 
 function sum(counts: Counts) {
-  return counts.allow + counts.verify + counts.reject
+  return counts.allow + counts.verify + counts.warning
 }
 
 export function Metrics({ counts }: { counts: Counts }) {
@@ -17,7 +17,7 @@ export function Metrics({ counts }: { counts: Counts }) {
     { key: 'volume', label: 'Evaluated calls', value: sum(counts), icon: Layers, caption: 'SIP calls evaluated for admission.' },
     { key: 'allow', label: 'Allowed', value: counts.allow, icon: Check, caption: 'Proposed for admission.' },
     { key: 'verify', label: 'Needs verification', value: counts.verify, icon: AlertCircle, caption: 'Flagged for additional verification.' },
-    { key: 'reject', label: 'Rejected', value: counts.reject, icon: X, caption: 'Proposed for rejection.' },
+    { key: 'warning', label: 'Warning', value: counts.warning, icon: X, caption: 'Flagged with a warning.' },
   ]
   return <section className="metrics" aria-label="Evaluation totals">
     {metrics.map(({ key, label, value, icon: Icon, caption }) => <article className="panel metric" key={key}>
@@ -134,7 +134,7 @@ export function DecisionChart({ counts }: { counts: Counts }) {
   const total = sum(counts)
   const allowEnd = total ? (counts.allow / total) * 100 : 0
   const verifyEnd = total ? ((counts.allow + counts.verify) / total) * 100 : 0
-  const ring = total ? `conic-gradient(var(--allow-chart) 0% ${allowEnd}%, var(--verify-chart) ${allowEnd}% ${verifyEnd}%, var(--reject-chart) ${verifyEnd}% 100%)`
+  const ring = total ? `conic-gradient(var(--allow-chart) 0% ${allowEnd}%, var(--verify-chart) ${allowEnd}% ${verifyEnd}%, var(--warning-chart) ${verifyEnd}% 100%)`
     : 'var(--border)'
 
   return <section className="panel chart-panel decision-panel" aria-labelledby="decision-title">

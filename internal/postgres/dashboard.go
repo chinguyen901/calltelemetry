@@ -25,7 +25,7 @@ func (a *DashboardAudit) Overview(ctx context.Context, window dashboard.Window) 
 		       response->>'action', count(*)
 		from calltelemetry.evaluation_audit
 		where tenant_id = $1 and created_at >= $2 and created_at < $3
-		  and response->>'action' in ('allow', 'verify', 'reject')
+		  and response->>'action' in ('allow', 'verify', 'warning')
 		group by 1, 2`, a.tenant, window.Start, window.End, window.Step.Seconds())
 	if err != nil {
 		return result, err
@@ -49,7 +49,7 @@ func (a *DashboardAudit) Overview(ctx context.Context, window dashboard.Window) 
 const dashboardFilter = `
 	from calltelemetry.evaluation_audit
 	where tenant_id = $1 and created_at >= $2 and created_at < $3
-	  and response->>'action' in ('allow', 'verify', 'reject')
+	  and response->>'action' in ('allow', 'verify', 'warning')
 	  and ($4 = '' or response->>'action' = $4)
 	  and ($5 = '' or strpos(lower(trunk_id), lower($5)) > 0
 	               or strpos(lower(request_id), lower($5)) > 0

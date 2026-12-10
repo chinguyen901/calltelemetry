@@ -31,8 +31,11 @@ function Shell() {
   const active = nav.find(({ to }) => to === path)
   const status = useQuery(backendQuery)
   const demo = status.data?.mode === 'demo'
+  const telemetry = status.data?.mode === 'telemetry'
   const info = status.isError ? 'API unavailable' : status.data ? 'API connected' : 'Connecting'
-  const tone = status.isError ? 'reject' : status.data ? 'allow' : 'neutral'
+  const tone = status.isError ? 'warning' : status.data ? 'allow' : 'neutral'
+  const statusLabel = telemetry ? 'Telemetry backend' : demo ? 'Demo backend' : 'Live backend'
+  const statusDetail = telemetry ? 'Live calls from Asterisk' : demo ? 'Sample data' : `Tenant ${status.data?.tenant}`
   return <div className="shell">
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar">
@@ -49,8 +52,8 @@ function Shell() {
       </nav>
       <Link to="/backend" className="sidebar-status">
         <span className={`dot ${tone}`} />
-        <span><strong>{status.data ? demo ? 'Demo backend' : 'Live backend' : 'Dashboard backend'}</strong>
-          <small>{status.data ? demo ? 'Sample data' : `Tenant ${status.data.tenant}` : info}</small></span>
+        <span><strong>{status.data ? statusLabel : 'Dashboard backend'}</strong>
+          <small>{status.data ? statusDetail : info}</small></span>
       </Link>
     </aside>
     <div className="content">
@@ -59,6 +62,8 @@ function Shell() {
         <Link to="/backend" className="api-status">
           <span className={`dot ${tone}`} />{info}
           {demo ? <span className="compact-source">Demo</span> : null}
+          {telemetry ? <span className="compact-source">Telemetry</span> : null}
+          {telemetry ? <span className="compact-source">Telemetry</span> : null}
         </Link>
       </header>
       <main id="main"><Outlet /></main>
@@ -175,17 +180,23 @@ function EvaluationsScreen() {
 }
 
 const statusLabels: Record<BackendStatus['audit'], string> = {
-  ready: 'Ready', unavailable: 'Unavailable', sample: 'Sample data', not_configured: 'Not configured',
+  ready: 'Ready', unavailable: 'Unavailable', sample: 'Sample data', not_configured: 'Not configured', '': '—',
 }
 
 function BackendScreen() {
   const status = useQuery(backendQuery)
   const data = status.data
-  const services = data ? [
+  const services = data ? (data.mode === 'telemetry' ? [
+    { name: 'Dashboard API', detail: 'Serves overview, evaluation history, and health checks.', icon: Server, state: 'ready' },
+    { name: 'Telemetry backend', detail: 'cmd/call-telemetry-backend — runs the per-call checks reported by Asterisk.', icon: Database, state: data.telemetry ?? 'unavailable' },
+    { name: 'Cache (Redis)', detail: 'Backs the call-rate and device-instance checks.', icon: ShieldCheck, state: data.cache ?? 'unavailable' },
+  ] as const : [
     { name: 'Dashboard API', detail: 'Serves the overview, evaluation history, and health checks.', icon: Server, state: 'ready' },
     { name: 'Audit storage', detail: 'Supplies recorded SIP admission decisions.', icon: Database, state: data.audit },
     { name: 'Evaluation API', detail: 'Reports whether a current trunk policy snapshot is available.', icon: ShieldCheck, state: data.evaluator },
-  ] as const : []
+  ] as const) : []
+  const subtitle = data?.mode === 'telemetry' ? 'Telemetry backend · Live calls from Asterisk'
+    : data?.mode === 'demo' ? 'Demo backend · Sample data' : `Live backend · Tenant ${data?.tenant}`
   return <>
     <div className="page-heading">
       <div><h1>Backend status</h1><p>Check dashboard connectivity, audit access, and evaluator readiness.</p></div>
@@ -195,15 +206,15 @@ function BackendScreen() {
       <RefreshError error={status.error} />
       <section className="panel service-panel">
         <div className="section-heading">
-          <div><h2>Services</h2><p>{data.mode === 'demo' ? 'Demo backend · Sample data' : `Live backend · Tenant ${data.tenant}`}</p></div>
+          <div><h2>Services</h2><p>{subtitle}</p></div>
           <time dateTime={data.checked_at}>Checked {utc(data.checked_at)}</time>
         </div>
         <ul className="services">
           {services.map(({ name, detail, icon: Icon, state }) => <li key={name}>
             <span className="metric-icon volume"><Icon size={21} aria-hidden="true" /></span>
             <div><h3>{name}</h3><p>{detail}</p></div>
-            <span className={`badge ${state === 'ready' ? 'allow' : state === 'unavailable' ? 'reject' : 'neutral'}`}>
-              <span className={`dot ${state === 'ready' ? 'allow' : state === 'unavailable' ? 'reject' : 'neutral'}`} />
+            <span className={`badge ${state === 'ready' ? 'allow' : state === 'unavailable' ? 'warning' : 'neutral'}`}>
+              <span className={`dot ${state === 'ready' ? 'allow' : state === 'unavailable' ? 'warning' : 'neutral'}`} />
               {statusLabels[state]}
             </span>
           </li>)}

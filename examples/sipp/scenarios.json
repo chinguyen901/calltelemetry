@@ -28,7 +28,7 @@
     ],
     "expect": [
       {
-        "action": "reject",
+        "action": "warning",
         "risk_score": 70,
         "check": "peer_authorization",
         "check_status": "match",

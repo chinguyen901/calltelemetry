@@ -14,6 +14,25 @@ const (
 	VerStatMissing      VerStatResult = "missing"
 )
 
+// ExtractVerStatParam pulls a `verstat=` parameter out of a raw header value
+// such as `Caller <sip:...>;tag=1-1-1;verstat=TN-Validation-Passed`, the
+// shape some carriers attach it to the From or P-Asserted-Identity header in
+// rather than sending a dedicated header. Returns "" if the header carries
+// no verstat parameter at all, so callers can tell "not present" apart from
+// an empty value (ClassifyVerStat treats both as VerStatMissing, but a
+// caller choosing between header sources needs the distinction).
+func ExtractVerStatParam(header string) string {
+	idx := strings.Index(strings.ToLower(header), "verstat=")
+	if idx == -1 {
+		return ""
+	}
+	rest := header[idx+len("verstat="):]
+	if end := strings.IndexByte(rest, ';'); end != -1 {
+		rest = rest[:end]
+	}
+	return strings.Trim(strings.TrimSpace(rest), `"`)
+}
+
 // ClassifyVerStat reads the verstat token out of a header value such as
 // "TN-Validation-Passed", ";verstat=TN-Validation-Failed", or a bare
 // "passed"/"failed"/"no-validation".

@@ -111,7 +111,7 @@ func responseFor(input CheckInput, checks []Operation, results map[Operation]Che
 	unauthorized := response.Checks[PeerAuthorization] == Match
 	switch {
 	case unauthorized && input.Policy.RejectUnauthorized:
-		decision.Action = "reject"
+		decision.Action = "warning"
 	case unauthorized || requiredMissing || ruleRequiresVerification || score >= input.Policy.VerifyAt:
 		decision.Action = "verify"
 	}

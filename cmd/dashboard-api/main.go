@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
@@ -25,16 +26,18 @@ func main() {
 	demo := flag.Bool("demo", false, "serve synthetic admission records")
 	port := flag.Uint("port", 8090, "local HTTP port")
 	static := flag.String("static", "", "directory of the dashboard's built static files (pnpm build output); omit to require a separate frontend dev server")
+	telemetryBackendURL := flag.String("telemetry-backend-url", "",
+		"base URL of a cmd/call-telemetry-backend instance (e.g. http://127.0.0.1:9070), to proxy its blacklist for viewing; omit to disable")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(*demo, *port, *static, logger); err != nil {
+	if err := run(*demo, *port, *static, *telemetryBackendURL, logger); err != nil {
 		logger.Error("dashboard API stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(demo bool, port uint, staticDir string, logger *slog.Logger) error {
+func run(demo bool, port uint, staticDir, telemetryBackendURL string, logger *slog.Logger) error {
 	if port == 0 || port > 65535 {
 		return errors.New("port must be between 1 and 65535")
 	}
@@ -42,6 +45,9 @@ func run(demo bool, port uint, staticDir string, logger *slog.Logger) error {
 	defer stop()
 
 	config := dashboard.Config{Mode: "demo", Tenant: "demo", Logger: logger, Telemetry: dashboard.NewTelemetryStore(500)}
+	if telemetryBackendURL != "" {
+		config.Blacklist = dashboard.NewHTTPBlacklistSource(telemetryBackendURL)
+	}
 	if demo {
 		config.Source = dashboard.NewDemo(time.Now().UTC())
 		config.Rules = dashboard.NewDemoRules()
@@ -63,6 +69,16 @@ func run(demo bool, port uint, staticDir string, logger *slog.Logger) error {
 		defer store.Close()
 		config.Source = store.DashboardAudit(config.Tenant)
 		config.Rules = store.DashboardRules(config.Tenant)
+	}
+	if telemetryBackendURL != "" {
+		// Paired with the Asterisk demo's call-telemetry-backend rather than
+		// the SBC/trunk pipeline above — overrides Mode/Source regardless of
+		// -demo/live, since Overview/Evaluations should reflect the real
+		// captured calls, not a synthetic sample.
+		config.Mode = "telemetry"
+		config.BackendConfig = dashboard.NewHTTPBackendConfigSource(telemetryBackendURL + "/v1/config")
+		config.Source = dashboard.NewTelemetrySource(config.Telemetry)
+		config.CheckTelemetryBackend = telemetryBackendHealthProbe(telemetryBackendURL)
 	}
 
 	handler := dashboard.NewHandler(config)
@@ -106,11 +122,54 @@ func withStaticDashboard(api http.Handler, dir string) http.Handler {
 			return
 		}
 		if info, err := os.Stat(filepath.Join(dir, filepath.Clean(r.URL.Path))); err == nil && !info.IsDir() {
+			// Vite's build output content-hashes every filename under
+			// assets/, so a given URL's content never changes - safe (and
+			// important for a SPA that gets redeployed in place) to cache
+			// aggressively. index.html itself is excluded: it's what
+			// references those hashed names, so it must always be revalidated.
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 	})
+}
+
+// telemetryBackendHealthProbe hits the telemetry backend's own GET /healthz
+// (plain HTTP, same trusted-local-network trust boundary as the blacklist
+// and backend-config proxies) and reports its own readiness plus the Redis
+// state it already reports for the rate-limit/instance-fraud checks.
+func telemetryBackendHealthProbe(baseURL string) func(context.Context) (string, string) {
+	client := &http.Client{Timeout: 2 * time.Second}
+	return func(ctx context.Context) (telemetry, cache string) {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
+		if err != nil {
+			return "unavailable", "unavailable"
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			return "unavailable", "unavailable"
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return "unavailable", "unavailable"
+		}
+		var body struct {
+			Status string `json:"status"`
+			Redis  string `json:"redis"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+			return "unavailable", "unavailable"
+		}
+		telemetry = "unavailable"
+		if body.Status == "ok" {
+			telemetry = "ready"
+		}
+		return telemetry, body.Redis
+	}
 }
 
 func readinessProbe(address string) (func(context.Context) string, error) {

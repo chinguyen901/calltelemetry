@@ -55,7 +55,7 @@ func TestCallRuleVerificationPreservesPeerRejectionAndScoreGrouping(t *testing.T
 		t.Fatalf("got decision %+v, want verify with a grouped score of 20", response.Decision)
 	}
 	results[PeerAuthorization] = StatusResult(Match, PeerUnauthorized)
-	if response = responseFor(input, checks, results); response.Action != "reject" {
+	if response = responseFor(input, checks, results); response.Action != "warning" {
 		t.Fatalf("got %q, want peer rejection to take precedence", response.Action)
 	}
 }

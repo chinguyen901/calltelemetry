@@ -103,7 +103,7 @@ func (b *backend) evaluate(ctx context.Context, input evaluation.Request) (int, 
 			return 0, nil, errors.New("evaluation response does not match the admission request")
 		}
 		switch decision.Action {
-		case "allow", "verify", "reject":
+		case "allow", "verify", "warning":
 		default:
 			return 0, nil, errors.New("unrecognized evaluation action")
 		}

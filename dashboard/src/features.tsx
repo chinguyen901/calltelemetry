@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioLines, ChevronDown, IdCard, Plus, ShieldCheck, X, Zap } from 'lucide-react'
 import {
-  callRulesQuery, DashboardAPIError, featuresQuery, saveCallRule, testCallRules,
-  type CallRule, type RuleSpec, type TrunkFeatures,
+  AudioLines, ChevronDown, Clock, Fingerprint, IdCard, PhoneOff, Plus, ShieldCheck, Upload, X, Zap,
+} from 'lucide-react'
+import {
+  backendConfigQuery, backendQuery, blacklistQuery, callRulesQuery, DashboardAPIError, featuresQuery, importBlacklist,
+  saveCallRule, testCallRules,
+  type BackendConfig, type BlacklistImportEntry, type BlacklistImportResult, type CallRule, type RuleSpec,
+  type TrunkFeatures,
 } from './api'
 import { QueryMessage, RefreshError } from './components'
 import './features.css'
@@ -18,6 +22,203 @@ function featureStatus(enabled: boolean, required: boolean) {
 }
 
 export function FeaturesScreen({ selectedTrunk, onTrunkChange }: {
+  selectedTrunk?: string; onTrunkChange: (value: string) => void
+}) {
+  // This dashboard build is shared by 2 backends. The Asterisk demo's
+  // call_telemetry_backend has no trunk/rule-engine concept — just a fixed
+  // set of checks with configured thresholds — so it gets its own read-only
+  // view instead of the SBC pipeline's per-trunk rule editor below.
+  const status = useQuery(backendQuery)
+  if (status.data?.mode === 'telemetry') return <TelemetryFeaturesScreen />
+  return <TrunkFeaturesScreen selectedTrunk={selectedTrunk} onTrunkChange={onTrunkChange} />
+}
+
+function TelemetryFeaturesScreen() {
+  const config = useQuery(backendConfigQuery)
+  return <>
+    <div className="page-heading">
+      <div><h1>Features &amp; rules</h1><p>The checks call_telemetry_backend runs on every call, and their configured thresholds.</p></div>
+    </div>
+    {config.data
+      ? <TelemetryConfigPanel data={config.data} />
+      : <section className="panel summary-placeholder">
+        <RefreshError error={config.error} />
+        <QueryMessage loading={config.isPending} error={config.error} retry={() => void config.refetch()} />
+      </section>}
+    <BlacklistImportPanel />
+  </>
+}
+
+// parseCSVRows splits a CSV file's text into rows of trimmed cells, honoring
+// double-quoted fields (so a "reason" column can contain a literal comma).
+function parseCSVRows(text: string): string[][] {
+  const rows: string[][] = []
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    const cells: string[] = []
+    let current = ''
+    let inQuotes = false
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i]
+      if (inQuotes) {
+        if (char === '"') {
+          if (line[i + 1] === '"') { current += '"'; i += 1 } else inQuotes = false
+        } else current += char
+      } else if (char === '"') inQuotes = true
+      else if (char === ',') { cells.push(current); current = '' }
+      else current += char
+    }
+    cells.push(current)
+    rows.push(cells.map((cell) => cell.trim()))
+  }
+  return rows
+}
+
+// parseImportFile turns an uploaded CSV ("type,pattern,reason" header +
+// rows) or JSON ({ numbers: [...], networks: [...] }) file into the shape
+// importBlacklist sends to the backend.
+function parseImportFile(filename: string, text: string): { numbers: BlacklistImportEntry[]; networks: BlacklistImportEntry[] } {
+  if (filename.toLowerCase().endsWith('.json')) {
+    const parsed = JSON.parse(text) as { numbers?: BlacklistImportEntry[]; networks?: BlacklistImportEntry[] }
+    return { numbers: parsed.numbers ?? [], networks: parsed.networks ?? [] }
+  }
+  const numbers: BlacklistImportEntry[] = []
+  const networks: BlacklistImportEntry[] = []
+  for (const [type, pattern, reason] of parseCSVRows(text).slice(1)) {
+    if (!pattern) continue
+    const entry: BlacklistImportEntry = reason ? { pattern, reason } : { pattern }
+    if (type?.toLowerCase() === 'network') networks.push(entry)
+    else numbers.push(entry)
+  }
+  return { numbers, networks }
+}
+
+function BlacklistImportPanel() {
+  const queryClient = useQueryClient()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [parseError, setParseError] = useState<string | null>(null)
+  const [result, setResult] = useState<BlacklistImportResult | null>(null)
+  const mutation = useMutation({
+    mutationFn: ({ numbers, networks }: { numbers: BlacklistImportEntry[]; networks: BlacklistImportEntry[] }) =>
+      importBlacklist(numbers, networks),
+    onSuccess: (data) => {
+      setResult(data)
+      void queryClient.invalidateQueries({ queryKey: blacklistQuery.queryKey })
+    },
+  })
+
+  async function handleFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    setParseError(null)
+    setResult(null)
+    try {
+      const { numbers, networks } = parseImportFile(file.name, await file.text())
+      if (numbers.length === 0 && networks.length === 0) {
+        setParseError('No number or network rows found in that file.')
+        return
+      }
+      mutation.mutate({ numbers, networks })
+    } catch {
+      setParseError('Could not read that file — check it is valid CSV or JSON.')
+    }
+  }
+
+  return <section className="panel table-panel" aria-labelledby="import-blacklist">
+    <div className="section-heading">
+      <div><h2 id="import-blacklist">Import blacklist</h2>
+        <p>Bulk-add confirmed-fraud numbers/networks from a file — merges into the existing list, nothing is removed.</p></div>
+    </div>
+    <p className="muted">
+      CSV: header row <code>type,pattern,reason</code>, where <code>type</code> is <code>number</code> or{' '}
+      <code>network</code>. JSON: <code>{'{"numbers":[{"pattern":"...","reason":"..."}],"networks":[...]}'}</code>.{' '}
+      Another service (e.g. ScamGuard) can push the same JSON shape directly to{' '}
+      <code>POST /v1/blacklist/import</code> on this backend, on the trusted local network — no separate API key, same
+      trust boundary as the existing hậu kiểm endpoints.
+    </p>
+    <button type="button" className="button" disabled={mutation.isPending} aria-busy={mutation.isPending}
+      onClick={() => inputRef.current?.click()}>
+      <Upload size={16} aria-hidden="true" /> {mutation.isPending ? 'Importing…' : 'Choose file'}
+    </button>
+    <input ref={inputRef} type="file" accept=".csv,.json" className="sr-only" tabIndex={-1} aria-hidden="true"
+      onChange={(event) => void handleFile(event)} />
+    {parseError ? <p className="rule-error" role="alert">{parseError}</p> : null}
+    {mutation.error ? <p className="rule-error" role="alert">
+      {mutation.error instanceof DashboardAPIError ? mutation.error.message : 'Import failed.'}
+    </p> : null}
+    {result ? <p role="status" className="muted">
+      Added {result.numbers_added} number(s), {result.networks_added} network(s).
+      {result.errors.length > 0 ? ` Skipped ${result.errors.length} row(s): ${result.errors.join('; ')}` : ''}
+    </p> : null}
+  </section>
+}
+
+function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
+  const features = [
+    {
+      name: 'Number & network blacklist', icon: ShieldCheck, status: 'Required',
+      detail: data.blacklist_feed_network_count > 0
+        ? `${data.blacklist_feed_network_count} network(s) loaded from a public feed, plus confirmed entries added by hand.`
+        : 'Confirmed entries only (added by hand through the review endpoints) — no public feed configured.',
+    },
+    {
+      name: 'STIR/SHAKEN verstat & attestation', icon: Fingerprint, status: 'Required',
+      detail: 'Reads verstat from a dedicated header or a From/P-Asserted-Identity parameter, plus P-Attestation-Indicator (A/B/C) — string reads, not cryptographic verification.',
+    },
+    {
+      name: 'Call rate', icon: AudioLines, status: 'Required',
+      detail: `Flags more than ${data.rate_limit.caller_limit} calls from the same number, or ${data.rate_limit.ip_limit} from the same source IP, within ${data.rate_limit.window_seconds}s.`,
+    },
+    {
+      name: 'Device instance (+sip.instance)', icon: Fingerprint, status: 'Required',
+      detail: `Flags one device placing calls as more than ${data.instance_fraud.distinct_caller_limit} distinct numbers within ${data.instance_fraud.window_seconds}s.`,
+    },
+    {
+      name: 'Call duration', icon: Clock, status: 'Required',
+      detail: data.duration.max_seconds > 0
+        ? `Flags calls shorter than ${data.duration.min_seconds}s or longer than ${data.duration.max_seconds}s.`
+        : `Flags calls shorter than ${data.duration.min_seconds}s (no upper bound configured).`,
+    },
+    {
+      name: 'User-Agent', icon: PhoneOff, status: 'Required',
+      detail: `${data.user_agent_pattern_count} suspicious patterns configured (default scanner signatures plus any added).`,
+    },
+  ] as const
+  return <>
+    <section className="panel features-panel" aria-labelledby="supported-features">
+      <div className="section-heading"><h2 id="supported-features">Checks this backend runs</h2></div>
+      <ul className="feature-grid">
+        {features.map(({ name, icon: Icon, status, detail }) => <li key={name}>
+          <div className="feature-summary">
+            <span className="metric-icon volume"><Icon size={21} aria-hidden="true" /></span>
+            <h3>{name}</h3>
+            <span className="badge required">{status}</span>
+          </div>
+          <p>{detail}</p>
+        </li>)}
+      </ul>
+    </section>
+    <section className="panel table-panel" aria-labelledby="scoring-thresholds">
+      <div className="section-heading">
+        <div><h2 id="scoring-thresholds">Scoring</h2><p>Every finding adds points; the total decides the proposed action.</p></div>
+      </div>
+      <div className="table-scroll" role="region" aria-label="Scoring thresholds">
+        <table>
+          <thead><tr><th scope="col">Decision</th><th scope="col">Score</th></tr></thead>
+          <tbody>
+            <tr><td><span className="badge allow"><span className="dot allow" />allow</span></td><td>below {data.scoring.verify_at}</td></tr>
+            <tr><td><span className="badge verify"><span className="dot verify" />verify</span></td><td>{data.scoring.verify_at} – {data.scoring.warning_at - 1}</td></tr>
+            <tr><td><span className="badge warning"><span className="dot warning" />warning</span></td><td>{data.scoring.warning_at} and above</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">Per-finding point values are fixed in code (internal/telemetrybackend/event.go) — only these 2 thresholds are configurable.</p>
+    </section>
+  </>
+}
+
+function TrunkFeaturesScreen({ selectedTrunk, onTrunkChange }: {
   selectedTrunk?: string; onTrunkChange: (value: string) => void
 }) {
   const settings = useQuery(featuresQuery)

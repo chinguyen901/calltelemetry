@@ -43,7 +43,7 @@ func NewDemo(now time.Time) *Demo {
 			roll := random.IntN(100)
 			switch {
 			case roll < 3 || hour == 0 && i == 2:
-				row.Action, score = "reject", 70
+				row.Action, score = "warning", 70
 				row.ReasonCodes = []string{"PEER_UNAUTHORIZED"}
 				row.Checks["peer_authorization"] = "match"
 			case roll < 14 || hour == 0 && i == 1:

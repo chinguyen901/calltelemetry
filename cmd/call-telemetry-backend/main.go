@@ -59,11 +59,16 @@ func run(path string, logger *slog.Logger) error {
 		Client: client, WindowMillis: int64(config.RateLimit.WindowSeconds) * 1000,
 		CallerLimit: config.RateLimit.CallerLimit, IPLimit: config.RateLimit.IPLimit,
 	}
+	instances := telemetrybackend.InstanceGuard{
+		Client: client, WindowMillis: int64(config.InstanceFraud.WindowSeconds) * 1000,
+		DistinctCallerLimit: config.InstanceFraud.DistinctCallerLimit,
+	}
 
-	dashboard := telemetrybackend.NewDashboardClient(config.DashboardURL, logger)
+	dashboard := telemetrybackend.NewDashboardClient([]string{config.DashboardURL}, config.AdditionalReportURLs, logger)
 	engine := telemetrybackend.NewEngine(
-		blacklist, limiter, telemetrybackend.NewUserAgentMatcher(config.UserAgent.Patterns),
+		blacklist, limiter, instances, telemetrybackend.NewUserAgentMatcher(config.UserAgent.Patterns),
 		telemetrybackend.DurationPolicy{MinSeconds: config.Duration.MinSeconds, MaxSeconds: config.Duration.MaxSeconds},
+		config.Scoring.VerifyAt, config.Scoring.WarningAt,
 		dashboard, logger,
 	)
 

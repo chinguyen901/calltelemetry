@@ -21,6 +21,11 @@ func NewUserAgentMatcher(extra []string) UserAgentMatcher {
 	return UserAgentMatcher{patterns: patterns}
 }
 
+// Count reports how many suspicious patterns (default + configured) are active.
+func (m UserAgentMatcher) Count() int {
+	return len(m.patterns)
+}
+
 // Match returns the matched pattern and true if userAgent contains any
 // configured suspicious substring.
 func (m UserAgentMatcher) Match(userAgent string) (string, bool) {

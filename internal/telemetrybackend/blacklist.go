@@ -106,6 +106,35 @@ func (b *Blacklist) LookupIP(address netip.Addr) (ListedEntry, bool) {
 	return best, hit
 }
 
+// ListedNumber and ListedNetwork pair a confirmed entry with the pattern it
+// was recorded under, for a flat, orderable list suitable for an API response.
+type ListedNumber struct {
+	Number string `json:"number"`
+	ListedEntry
+}
+
+type ListedNetwork struct {
+	Network string `json:"network"`
+	ListedEntry
+}
+
+// Snapshot returns every confirmed (hậu kiểm) number and network, plus a
+// count of the in-memory public-feed networks — not the feed's own entries,
+// which can be large and aren't something a reviewer confirmed by hand.
+func (b *Blacklist) Snapshot() (numbers []ListedNumber, networks []ListedNetwork, feedNetworkCount int) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	numbers = make([]ListedNumber, 0, len(b.confirmedNumbers))
+	networks = make([]ListedNetwork, 0, len(b.confirmedNetworks))
+	for number, entry := range b.confirmedNumbers {
+		numbers = append(numbers, ListedNumber{Number: number, ListedEntry: entry})
+	}
+	for prefix, entry := range b.confirmedNetworks {
+		networks = append(networks, ListedNetwork{Network: prefix.String(), ListedEntry: entry})
+	}
+	return numbers, networks, len(b.feedNetworks)
+}
+
 // AddNumber records a number as confirmed fraud after manual review and
 // persists it so the next call from that number is flagged.
 func (b *Blacklist) AddNumber(number, reason string) error {
@@ -128,6 +157,75 @@ func (b *Blacklist) AddNetwork(prefix netip.Prefix, reason string) error {
 	b.confirmedNetworks[prefix] = ListedEntry{Source: "confirmed-fraud", Reason: reason, AddedAt: time.Now().UTC()}
 	b.mu.Unlock()
 	return b.persist()
+}
+
+// ImportEntry is one row of a bulk blacklist import — a number or a network
+// pattern, same shape either way, plus the reason it's being added.
+type ImportEntry struct {
+	Pattern string `json:"pattern"`
+	Reason  string `json:"reason"`
+}
+
+// ImportResult summarizes a bulk import: how many entries were accepted, and
+// an error per entry that was not.
+type ImportResult struct {
+	Added  int
+	Errors []string
+}
+
+// ImportNumbers merges many confirmed-fraud numbers at once (same "hậu kiểm"
+// semantics as AddNumber — existing entries are left alone, nothing is
+// replaced), persisting once at the end rather than once per entry so a
+// large CSV/JSON import doesn't do one disk write per row.
+func (b *Blacklist) ImportNumbers(entries []ImportEntry) ImportResult {
+	var result ImportResult
+	if len(entries) == 0 {
+		return result
+	}
+	now := time.Now().UTC()
+	b.mu.Lock()
+	for _, entry := range entries {
+		if entry.Pattern == "" {
+			result.Errors = append(result.Errors, "a number entry is missing its pattern")
+			continue
+		}
+		b.confirmedNumbers[entry.Pattern] = ListedEntry{Source: "confirmed-fraud", Reason: entry.Reason, AddedAt: now}
+		result.Added++
+	}
+	b.mu.Unlock()
+	if result.Added > 0 {
+		if err := b.persist(); err != nil {
+			result.Errors = append(result.Errors, err.Error())
+		}
+	}
+	return result
+}
+
+// ImportNetworks merges many confirmed-fraud networks at once; see
+// ImportNumbers for the merge/persist semantics.
+func (b *Blacklist) ImportNetworks(entries []ImportEntry) ImportResult {
+	var result ImportResult
+	if len(entries) == 0 {
+		return result
+	}
+	now := time.Now().UTC()
+	b.mu.Lock()
+	for _, entry := range entries {
+		prefix, err := netip.ParsePrefix(entry.Pattern)
+		if err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("invalid network %q: %v", entry.Pattern, err))
+			continue
+		}
+		b.confirmedNetworks[prefix.Masked()] = ListedEntry{Source: "confirmed-fraud", Reason: entry.Reason, AddedAt: now}
+		result.Added++
+	}
+	b.mu.Unlock()
+	if result.Added > 0 {
+		if err := b.persist(); err != nil {
+			result.Errors = append(result.Errors, err.Error())
+		}
+	}
+	return result
 }
 
 // ReplaceFeedNetworks swaps in a freshly downloaded public feed, without

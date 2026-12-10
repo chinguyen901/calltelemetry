@@ -65,10 +65,10 @@ curl.exe --cacert .local/ca.pem --cert .local/sbc.pem --key .local/sbc.key --hea
 | --- | --- |
 | `GET /healthz` | Reports HTTP liveness |
 | `GET /readyz` | Reports whether a current trunk policy snapshot is available |
-| `POST /v1/evaluations` with `admission` | Runs the enabled checks and returns a proposed `allow`, `verify`, or `reject` decision |
+| `POST /v1/evaluations` with `admission` | Runs the enabled checks and returns a proposed `allow`, `verify`, or `warning` decision |
 | `POST /v1/evaluations` with `peer_authorization`, `reputation`, or `velocity` | Returns the requested check without a routing action or score |
 
-For the sample policy and INVITE, the matched phone indicator yields `verify` with a risk score of 45 when the other checks are clear. The SBC owns routing and can log the proposal in observation mode. A trunk can explicitly allow `reject` for an unauthorized socket peer. Missing required evidence yields a partial result with a null score and defaults the proposed action to `verify`. The SBC applies its local fallback at its deadline.
+For the sample policy and INVITE, the matched phone indicator yields `verify` with a risk score of 45 when the other checks are clear. The SBC owns routing and can log the proposal in observation mode. A trunk can explicitly allow `warning` for an unauthorized socket peer. Missing required evidence yields a partial result with a null score and defaults the proposed action to `verify`. The SBC applies its local fallback at its deadline.
 
 Reputation checks use the observed socket IP, claimed ANI, and optional `sip.domains`. Indicators are tenant-scoped. They carry a source, confidence, and optional expiry. Confirmed fraud numbers are represented as phone indicators with `confirmed_fraud` set. Findings based on claimed evidence identify it as such.
 
@@ -290,7 +290,7 @@ The harness acts as the SBC for this lab. It attaches the configured synthetic o
 | Scenario | Expected check | Expected decision |
 | --- | --- | --- |
 | `clean` | Authorized peer, no matches | Allow, 0 |
-| `wrong-peer` | `PEER_UNAUTHORIZED` from the fixture's observed IP | Reject, 70 |
+| `wrong-peer` | `PEER_UNAUTHORIZED` from the fixture's observed IP | Warning, 70 |
 | `peer-reputation` | `PEER_IP_REPUTATION_MATCH` | Verify, 25 |
 | `confirmed-fraud` | `CLAIMED_NUMBER_CONFIRMED_FRAUD` from From | Verify, 45 |
 | `domain-reputation` | `CLAIMED_SIP_DOMAIN_REPUTATION_MATCH` | Verify, 15 |

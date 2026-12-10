@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import { ChevronRight, X } from 'lucide-react'
-import { telemetryQuery, type TelemetryEvent } from './api'
+import { blacklistQuery, telemetryQuery, type BlacklistEntry, type TelemetryEvent } from './api'
 import { QueryMessage, RefreshButton, RefreshError, utc } from './components'
 
-const toneByLevel: Record<string, string> = { low: 'allow', medium: 'verify', high: 'reject' }
+const knownDecisions = new Set(['allow', 'verify', 'warning'])
 
 function AlertBadge({ level }: { level: string }) {
-  const tone = toneByLevel[level] ?? 'neutral'
+  const tone = knownDecisions.has(level) ? level : 'neutral'
   return <span className={`badge ${tone}`}><span className={`dot ${tone}`} />{level || 'unknown'}</span>
 }
 
@@ -69,9 +69,77 @@ function TelemetryDialog({ row, onDismiss }: { row: TelemetryEvent; onDismiss: (
       </button>
     </div>
     <div className="detail-summary"><AlertBadge level={row.alert_lvl} /></div>
-    <h3>Details</h3>
-    <pre className="telemetry-json">{JSON.stringify(row.details, null, 2)}</pre>
+    <h3>Output JSON</h3>
+    <pre className="telemetry-json">{JSON.stringify(
+      {
+        caller: row.caller, called: row.called,
+        analytics: {
+          alert_lvl: row.alert_lvl,
+          details: {
+            call_id: row.details.call_id, trunk: row.details.trunk, checked_at: row.details.checked_at,
+            duration_seconds: row.details.duration_seconds, analysis: row.details.analysis,
+          },
+        },
+      },
+      null, 2,
+    )}</pre>
+    {row.details.raw || row.details.normalized || row.details.analysis ? <>
+      <h3>Raw SIP headers</h3>
+      <pre className="telemetry-json">{JSON.stringify(row.details.raw, null, 2)}</pre>
+      <h3>Normalized</h3>
+      <pre className="telemetry-json">{JSON.stringify(row.details.normalized, null, 2)}</pre>
+      <h3>Analysis</h3>
+      <pre className="telemetry-json">{JSON.stringify(row.details.analysis, null, 2)}</pre>
+    </> : <>
+      <h3>Details</h3>
+      <pre className="telemetry-json">{JSON.stringify(row.details, null, 2)}</pre>
+    </>}
   </dialog>
+}
+
+function BlacklistTable({ items, kind }: { items: BlacklistEntry[]; kind: 'number' | 'network' }) {
+  if (items.length === 0) return <p role="status" className="table-empty">No {kind}s confirmed yet.</p>
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={`Blacklisted ${kind}s`}>
+    <table>
+      <thead><tr>
+        <th scope="col">{kind === 'number' ? 'Number' : 'Network'}</th>
+        <th scope="col">Reason</th><th scope="col">Added</th>
+      </tr></thead>
+      <tbody>{items.map((entry) => <tr key={(entry.number ?? entry.network) + entry.added_at}>
+        <td><code>{entry.number ?? entry.network}</code></td>
+        <td>{entry.reason || '—'}</td>
+        <td><time dateTime={entry.added_at}>{utc(entry.added_at)}</time></td>
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
+const blacklistDisplayLimit = 20
+
+function latestFirst(items: BlacklistEntry[]) {
+  return [...items].sort((a, b) => b.added_at.localeCompare(a.added_at)).slice(0, blacklistDisplayLimit)
+}
+
+function BlacklistPanel() {
+  const result = useQuery(blacklistQuery)
+  return <section className="panel table-panel" aria-labelledby="blacklist-heading">
+    <div className="section-heading">
+      <div><h2 id="blacklist-heading">Blacklist</h2>
+        <p>Numbers and networks confirmed as fraud through the review endpoints.</p></div>
+    </div>
+    {result.data ? <>
+      <RefreshError error={result.error} />
+      <h3>Numbers</h3>
+      <BlacklistTable items={latestFirst(result.data.numbers)} kind="number" />
+      {result.data.numbers.length > blacklistDisplayLimit
+        ? <p className="muted">Showing the {blacklistDisplayLimit} most recent of {result.data.numbers.length}.</p> : null}
+      <h3>Networks</h3>
+      <BlacklistTable items={latestFirst(result.data.networks)} kind="network" />
+      {result.data.networks.length > blacklistDisplayLimit
+        ? <p className="muted">Showing the {blacklistDisplayLimit} most recent of {result.data.networks.length}.</p> : null}
+      <p className="muted">Plus {result.data.feed_network_count} network(s) loaded from the public feed (not listed individually).</p>
+    </> : <QueryMessage loading={result.isPending} error={result.error} retry={() => void result.refetch()} />}
+  </section>
 }
 
 export function TelemetryScreen() {
@@ -90,5 +158,6 @@ export function TelemetryScreen() {
         <TelemetryTable items={items} />
       </> : <QueryMessage loading={result.isPending} error={result.error} retry={() => void result.refetch()} />}
     </section>
+    <BlacklistPanel />
   </>
 }

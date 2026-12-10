@@ -61,14 +61,18 @@ func run(mode string) error {
 }
 
 type bridgeConfig struct {
-	BackendURL    string `json:"backend_url"`
-	Trunk         string `json:"trunk"`
-	Transport     string `json:"transport"`
-	VerStatHeader string `json:"verstat_header"`
+	BackendURL        string `json:"backend_url"`
+	Trunk             string `json:"trunk"`
+	Transport         string `json:"transport"`
+	VerStatHeader     string `json:"verstat_header"`
+	AttestationHeader string `json:"attestation_header"`
 }
 
 func loadBridgeConfig(path string) (bridgeConfig, error) {
-	config := bridgeConfig{Trunk: "asterisk-demo", Transport: "udp", VerStatHeader: "X-VerStat"}
+	config := bridgeConfig{
+		Trunk: "asterisk-demo", Transport: "udp",
+		VerStatHeader: "X-VerStat", AttestationHeader: "P-Attestation-Indicator",
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return config, fmt.Errorf("read AGI bridge configuration: %w", err)
@@ -87,6 +91,9 @@ func loadBridgeConfig(path string) (bridgeConfig, error) {
 	}
 	if config.VerStatHeader == "" {
 		config.VerStatHeader = "X-VerStat"
+	}
+	if config.AttestationHeader == "" {
+		config.AttestationHeader = "P-Attestation-Indicator"
 	}
 	return config, nil
 }
@@ -156,30 +163,79 @@ func parseAGIResult(reply string) (string, bool) {
 }
 
 func (s *agiSession) reportStart(config bridgeConfig) error {
+	callID, _ := s.getVariable("PJSIP_HEADER(read,Call-ID)")
 	sourceIP, _ := s.getVariable("CHANNEL(pjsip,remote_addr)")
 	if host, _, err := net.SplitHostPort(sourceIP); err == nil {
 		sourceIP = host
 	}
 	userAgent, _ := s.getVariable("PJSIP_HEADER(read,User-Agent)")
 	verstat, _ := s.getVariable("PJSIP_HEADER(read," + config.VerStatHeader + ")")
+	attestation, _ := s.getVariable("PJSIP_HEADER(read," + config.AttestationHeader + ")")
+	contact, _ := s.getVariable("PJSIP_HEADER(read,Contact)")
+	sipInstance := parseSipInstance(contact)
+	from, _ := s.getVariable("PJSIP_HEADER(read,From)")
+	pAssertedIdentity, _ := s.getVariable("PJSIP_HEADER(read,P-Asserted-Identity)")
+	identity, _ := s.getVariable("PJSIP_HEADER(read,Identity)")
+	via := s.readVia()
 
 	event := map[string]any{
-		"call_id":     s.vars["agi_uniqueid"],
-		"trunk":       config.Trunk,
-		"observed_at": time.Now().UTC().Format(time.RFC3339),
-		"caller":      s.vars["agi_callerid"],
-		"called":      s.vars["agi_extension"],
-		"source_ip":   sourceIP,
-		"transport":   config.Transport,
-		"user_agent":  userAgent,
-		"verstat":     verstat,
+		"call_id":             callID,
+		"trunk":               config.Trunk,
+		"observed_at":         time.Now().UTC().Format(time.RFC3339),
+		"caller":              s.vars["agi_callerid"],
+		"called":              s.vars["agi_extension"],
+		"source_ip":           sourceIP,
+		"transport":           config.Transport,
+		"user_agent":          userAgent,
+		"verstat":             verstat,
+		"attestation":         attestation,
+		"sip_instance":        sipInstance,
+		"from":                from,
+		"p_asserted_identity": pAssertedIdentity,
+		"identity":            identity,
+		"via":                 via,
 	}
 	return postJSON(config.BackendURL+"/v1/events/start", event)
 }
 
+// readVia collects every Via header on the inbound request, in order.
+// PJSIP_HEADER has no "how many are there" query, so this tries each
+// 1-based index in turn (the same way callDurationSeconds tries candidate
+// dialplan functions) and stops at the first one that comes back empty.
+func (s *agiSession) readVia() []string {
+	var hops []string
+	for i := 1; i <= 8; i++ {
+		value, ok := s.getVariable(fmt.Sprintf("PJSIP_HEADER(read,Via,%d)", i))
+		if !ok || value == "" {
+			break
+		}
+		hops = append(hops, value)
+	}
+	return hops
+}
+
+// parseSipInstance extracts the device-identity value out of a raw Contact
+// header such as `<sip:1001@10.0.0.5:5060>;+sip.instance="<urn:uuid:...>"`.
+// Devices that register with this parameter (RFC 5626) use the same value
+// across calls, so it works as a stable per-device fingerprint even when the
+// claimed caller number changes from call to call.
+func parseSipInstance(contact string) string {
+	idx := strings.Index(contact, "+sip.instance=")
+	if idx == -1 {
+		return ""
+	}
+	value := contact[idx+len("+sip.instance="):]
+	value = strings.Trim(value, `"`)
+	if end := strings.IndexAny(value, `";`); end != -1 {
+		value = value[:end]
+	}
+	return strings.TrimSpace(value)
+}
+
 func (s *agiSession) reportEnd(config bridgeConfig) error {
+	callID, _ := s.getVariable("PJSIP_HEADER(read,Call-ID)")
 	event := map[string]any{
-		"call_id":          s.vars["agi_uniqueid"],
+		"call_id":          callID,
 		"duration_seconds": s.callDurationSeconds(),
 	}
 	return postJSON(config.BackendURL+"/v1/events/end", event)

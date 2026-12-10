@@ -14,15 +14,21 @@ import (
 
 // StartEvent is reported by the Asterisk AGI bridge when a call begins.
 type StartEvent struct {
-	CallID     string    `json:"call_id"`
-	Trunk      string    `json:"trunk"`
-	ObservedAt time.Time `json:"observed_at"`
-	Caller     string    `json:"caller"`
-	Called     string    `json:"called"`
-	SourceIP   string    `json:"source_ip"`
-	Transport  string    `json:"transport"`
-	UserAgent  string    `json:"user_agent"`
-	VerStat    string    `json:"verstat"`
+	CallID            string    `json:"call_id"`
+	Trunk             string    `json:"trunk"`
+	ObservedAt        time.Time `json:"observed_at"`
+	Caller            string    `json:"caller"`
+	Called            string    `json:"called"`
+	SourceIP          string    `json:"source_ip"`
+	Transport         string    `json:"transport"`
+	UserAgent         string    `json:"user_agent"`
+	VerStat           string    `json:"verstat"`
+	Attestation       string    `json:"attestation"`
+	SipInstance       string    `json:"sip_instance"`
+	From              string    `json:"from"`
+	PAssertedIdentity string    `json:"p_asserted_identity"`
+	Identity          string    `json:"identity"`
+	Via               []string  `json:"via"`
 }
 
 func (e StartEvent) Validate() error {
@@ -46,7 +52,36 @@ func (e StartEvent) Validate() error {
 	if len(e.UserAgent) > 256 || len(e.VerStat) > 256 {
 		return errors.New("user_agent and verstat must each be at most 256 bytes")
 	}
+	if len(e.Attestation) > 256 || len(e.SipInstance) > 256 {
+		return errors.New("attestation and sip_instance must each be at most 256 bytes")
+	}
+	if len(e.From) > 512 || len(e.PAssertedIdentity) > 512 || len(e.Identity) > 4096 {
+		return errors.New("from and p_asserted_identity must each be at most 512 bytes, identity at most 4096")
+	}
+	for _, hop := range e.Via {
+		if len(hop) > 512 {
+			return errors.New("each via header must be at most 512 bytes")
+		}
+	}
+	if len(e.Via) > 16 {
+		return errors.New("via must have at most 16 entries")
+	}
 	return nil
+}
+
+// ExtractSIPDomain pulls the host out of a From header's SIP URI, such as
+// `"Name" <sip:+84901234567@example.com>;tag=...` -> "example.com".
+func ExtractSIPDomain(from string) string {
+	_, after, ok := strings.Cut(from, "@")
+	if !ok {
+		return ""
+	}
+	for _, cut := range []string{">", ";", ":", " "} {
+		if idx := strings.Index(after, cut); idx != -1 {
+			after = after[:idx]
+		}
+	}
+	return strings.TrimSpace(after)
 }
 
 // EndEvent is reported by the Asterisk AGI bridge from the hangup extension,
@@ -73,13 +108,14 @@ func validIdentifier(value string, limit int) bool {
 		}) == -1
 }
 
-// AlertLevel summarizes a Verdict for the dashboard.
-type AlertLevel string
+// Decision is the demo's proposed admission outcome for a call, mirroring
+// the allow/verify/warning vocabulary the main SBC pipeline uses.
+type Decision string
 
 const (
-	LevelLow    AlertLevel = "low"
-	LevelMedium AlertLevel = "medium"
-	LevelHigh   AlertLevel = "high"
+	DecisionAllow   Decision = "allow"
+	DecisionVerify  Decision = "verify"
+	DecisionWarning Decision = "warning"
 )
 
 // Finding is one check outcome that contributed to a Verdict.
@@ -91,59 +127,66 @@ type Finding struct {
 // Verdict is the backend's own record of a call's checks, independent of
 // the wire shape it reports to the dashboard.
 type Verdict struct {
-	CallID     string            `json:"call_id"`
-	Trunk      string            `json:"trunk"`
-	Caller     string            `json:"caller"`
-	Called     string            `json:"called"`
-	SourceIP   string            `json:"source_ip"`
-	UserAgent  string            `json:"user_agent"`
-	VerStat    string            `json:"verstat"`
-	AlertLevel AlertLevel        `json:"alert_level"`
-	Findings   []Finding         `json:"findings"`
-	Checks     map[string]string `json:"checks"`
-	DurationS  *float64          `json:"duration_seconds,omitempty"`
-	CheckedAt  time.Time         `json:"checked_at"`
+	CallID            string            `json:"call_id"`
+	Trunk             string            `json:"trunk"`
+	Caller            string            `json:"caller"`
+	Called            string            `json:"called"`
+	SourceIP          string            `json:"source_ip"`
+	UserAgent         string            `json:"user_agent"`
+	VerStat           string            `json:"verstat"`
+	Attestation       string            `json:"attestation"`
+	SipInstance       string            `json:"sip_instance"`
+	From              string            `json:"from"`
+	PAssertedIdentity string            `json:"p_asserted_identity"`
+	Identity          string            `json:"identity"`
+	Via               []string          `json:"via"`
+	Score             int               `json:"score"`
+	Decision          Decision          `json:"decision"`
+	Findings          []Finding         `json:"findings"`
+	Checks            map[string]string `json:"checks"`
+	DurationS         *float64          `json:"duration_seconds,omitempty"`
+	CheckedAt         time.Time         `json:"checked_at"`
 }
 
-var severity = map[string]AlertLevel{
-	"NUMBER_BLACKLIST_MATCH":    LevelHigh,
-	"SOURCE_IP_BLACKLIST_MATCH": LevelHigh,
-	"VERSTAT_FAILED":            LevelHigh,
-	"VERSTAT_MISSING":           LevelMedium,
-	"SUSPICIOUS_USER_AGENT":     LevelMedium,
-	"CALLER_RATE_HIGH":          LevelMedium,
-	"SOURCE_IP_RATE_HIGH":       LevelMedium,
-	"ABNORMAL_DURATION":         LevelMedium,
+// points weighs each finding's contribution to a call's reputation score,
+// the same role internal/evaluation's reputation detector plays in the main
+// SBC pipeline, simplified to a flat per-code table for this demo.
+var points = map[string]int{
+	"NUMBER_BLACKLIST_MATCH":    100,
+	"SOURCE_IP_BLACKLIST_MATCH": 100,
+	"VERSTAT_FAILED":            40,
+	"VERSTAT_MISSING":           15,
+	"SUSPICIOUS_USER_AGENT":     20,
+	"CALLER_RATE_HIGH":          20,
+	"SOURCE_IP_RATE_HIGH":       20,
+	"ABNORMAL_DURATION":         10,
+	"ATTESTATION_GATEWAY":       15,
+	"INSTANCE_MULTIPLE_CALLERS": 25,
 }
 
-// classify picks the highest alert level among the given findings, defaulting to low.
-func classify(findings []Finding) AlertLevel {
-	level := LevelLow
+// score sums the points of every current finding, capped at 100.
+func score(findings []Finding) int {
+	total := 0
 	for _, finding := range findings {
-		if found, ok := severity[finding.Code]; ok && rank(found) > rank(level) {
-			level = found
-		}
+		total += points[finding.Code]
 	}
-	return level
+	if total > 100 {
+		total = 100
+	}
+	return total
 }
 
-func rank(level AlertLevel) int {
-	switch level {
-	case LevelHigh:
-		return 2
-	case LevelMedium:
-		return 1
+// decide turns a score into a proposed decision against 2 configurable
+// thresholds, the same shape as the main pipeline's TrunkFeatures.VerifyAt.
+func decide(points, verifyAt, warningAt int) Decision {
+	switch {
+	case points >= warningAt:
+		return DecisionWarning
+	case points >= verifyAt:
+		return DecisionVerify
 	default:
-		return 0
+		return DecisionAllow
 	}
-}
-
-func raiseLevel(current AlertLevel, findings []Finding) AlertLevel {
-	candidate := classify(findings)
-	if rank(candidate) > rank(current) {
-		return candidate
-	}
-	return current
 }
 
 // DashboardEvent is the exact wire shape the dashboard's ingest endpoint accepts.
@@ -158,22 +201,67 @@ type DashboardAnalytics struct {
 	Details  map[string]any `json:"details"`
 }
 
+func analysisDetails(v Verdict) map[string]any {
+	return map[string]any{
+		"checks":           v.Checks,
+		"findings":         v.Findings,
+		"reputation_score": v.Score,
+		"decision":         v.Decision,
+	}
+}
+
 func toDashboardEvent(v Verdict) DashboardEvent {
 	details := map[string]any{
 		"call_id":    v.CallID,
 		"trunk":      v.Trunk,
-		"source_ip":  v.SourceIP,
-		"user_agent": v.UserAgent,
-		"verstat":    v.VerStat,
-		"checks":     v.Checks,
-		"findings":   v.Findings,
 		"checked_at": v.CheckedAt,
+		"raw": map[string]any{
+			"sip_headers": map[string]any{
+				"From":                    v.From,
+				"P-Asserted-Identity":     v.PAssertedIdentity,
+				"Via":                     v.Via,
+				"User-Agent":              v.UserAgent,
+				"Identity":                v.Identity,
+				"verstat":                 v.VerStat,
+				"P-Attestation-Indicator": v.Attestation,
+			},
+		},
+		"normalized": map[string]any{
+			"caller_number": v.Caller,
+			"source_ip":     v.SourceIP,
+			"sip_domain":    ExtractSIPDomain(v.From),
+			"via_count":     len(v.Via),
+			"user_agent":    v.UserAgent,
+			"verstat":       v.VerStat,
+			"attestation":   v.Attestation,
+			"sip_instance":  v.SipInstance,
+		},
+		"analysis": analysisDetails(v),
 	}
 	if v.DurationS != nil {
 		details["duration_seconds"] = *v.DurationS
 	}
 	return DashboardEvent{
 		Caller: v.Caller, Called: v.Called,
-		Analytics: DashboardAnalytics{AlertLvl: string(v.AlertLevel), Details: details},
+		Analytics: DashboardAnalytics{AlertLvl: string(v.Decision), Details: details},
+	}
+}
+
+// toTrimmedDashboardEvent builds the same event without the raw/normalized
+// SIP header detail — for partner fraud services (e.g. ScamGuard) that only
+// need the call identity and the check outcomes, not the underlying headers.
+func toTrimmedDashboardEvent(v Verdict) DashboardEvent {
+	details := map[string]any{
+		"call_id":    v.CallID,
+		"trunk":      v.Trunk,
+		"checked_at": v.CheckedAt,
+		"analysis":   analysisDetails(v),
+	}
+	if v.DurationS != nil {
+		details["duration_seconds"] = *v.DurationS
+	}
+	return DashboardEvent{
+		Caller: v.Caller, Called: v.Called,
+		Analytics: DashboardAnalytics{AlertLvl: string(v.Decision), Details: details},
 	}
 }
