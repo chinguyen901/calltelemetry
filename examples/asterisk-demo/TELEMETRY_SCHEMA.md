@@ -54,7 +54,7 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
 
 | Field | Type | Meaning |
 |---|---|---|
-| `caller` | string | Claimed caller number — exact string as read off the SIP `From`/`P-Asserted-Identity` user part. Not validated/normalized (no E.164 enforcement); match it exactly when blacklisting a number. |
+| `caller` | string | Claimed caller number — exact string as read off the SIP `From`/`P-Asserted-Identity` user part. Reported as received. For list matching only, the backend compares numbers in international form using `default_country_code`, so `0987654321` matches an entry for `+84987654321`. |
 | `called` | string | Called extension/number dialed. |
 | `analytics.alert_lvl` | `"allow"` \| `"verify"` \| `"warning"` | Same value as `analytics.details.analysis.decision`, duplicated at the top for convenience. |
 
@@ -96,8 +96,8 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
 
 | Key | Possible values | Meaning |
 |---|---|---|
-| `number_blacklist` | `clear` \| `match` | Caller number found in the confirmed blacklist. |
-| `ip_blacklist` | `clear` \| `match` \| `not_applicable` | `not_applicable` = `source_ip` wasn't a parseable IP. |
+| `number_blacklist` | `clear` \| `match` \| `allowlisted` | Caller number found in the confirmed blacklist. `allowlisted` = the number is on the allowlist, so this check was skipped. |
+| `ip_blacklist` | `clear` \| `match` \| `allowlisted` \| `not_applicable` | Source IP found in the confirmed blacklist or an imported third-party source; the finding says which. `allowlisted` = the network is on the allowlist, so this check was skipped. `not_applicable` = `source_ip` wasn't a parseable IP. |
 | `verstat` | `passed` \| `failed` \| `no_validation` \| `missing` | Classified from the raw verstat string. |
 | `user_agent` | `clear` \| `match` | Matched a configured suspicious-UA pattern. |
 | `attestation` | `full` \| `partial` \| `gateway` \| `missing` | STIR/SHAKEN attestation level: A/B/C/none. |
@@ -106,13 +106,15 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
 
 ### `analysis.findings` — array, or `null`/absent if nothing fired
 
-Each entry: `{"code": "...", "detail": "..."}` (`detail` omitted if empty). Possible `code` values and
+Each entry: `{"code": "...", "detail": "...", "points": 30}` (`detail` omitted if empty; `points` present only
+where the code has no fixed weight). Possible `code` values and
 their point weight toward `reputation_score`:
 
 | Code | Points | Fires when |
 |---|---|---|
 | `NUMBER_BLACKLIST_MATCH` | 100 | `checks.number_blacklist = match` |
-| `SOURCE_IP_BLACKLIST_MATCH` | 100 | `checks.ip_blacklist = match` |
+| `SOURCE_IP_BLACKLIST_MATCH` | 100 | source IP in a manually confirmed network |
+| `SOURCE_IP_FEED_MATCH` | the finding's `points` | source IP in an imported third-party source; `detail` is the source ID |
 | `VERSTAT_FAILED` | 40 | `checks.verstat = failed` |
 | `VERSTAT_MISSING` | 15 | `checks.verstat = missing` |
 | `SUSPICIOUS_USER_AGENT` | 20 | `checks.user_agent = match` |

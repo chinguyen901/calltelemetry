@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"calltelemetry/internal/telemetrybackend/lists"
 )
 
 type blacklistSettings struct {
@@ -47,6 +49,11 @@ type Config struct {
 	ListenAddress string `json:"listen_address"`
 	RedisAddress  string `json:"redis_address"`
 	DashboardURL  string `json:"dashboard_url"`
+	// Tenant scopes this backend's rows when it shares a PostgreSQL database.
+	Tenant string `json:"tenant"`
+	// DefaultCountryCode, such as "84", lets numbers in national format match
+	// their international form. Empty disables that conversion.
+	DefaultCountryCode string `json:"default_country_code"`
 	// AdditionalReportURLs receive the exact same verdict JSON as
 	// DashboardURL, fanned out independently — e.g. a partner fraud service
 	// like ScamGuard that wants its own copy of every call verdict.
@@ -91,6 +98,15 @@ func LoadConfig(path string) (Config, error) {
 
 	if config.ListenAddress == "" {
 		config.ListenAddress = "127.0.0.1:9070"
+	}
+	if config.Tenant == "" {
+		config.Tenant = "asterisk"
+	}
+	if !validIdentifier(config.Tenant, 128) {
+		return config, errors.New("tenant must be an identifier of 1 to 128 bytes")
+	}
+	if code := config.DefaultCountryCode; code != "" && !lists.ValidCountryCode(code) {
+		return config, errors.New("default_country_code must be 1 to 3 digits, such as 84")
 	}
 	if config.RateLimit.WindowSeconds <= 0 {
 		config.RateLimit.WindowSeconds = 60

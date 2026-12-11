@@ -1,4 +1,4 @@
-package telemetrybackend
+package ratelimit
 
 import (
 	"context"
@@ -13,10 +13,10 @@ import (
 //go:embed ratelimit.lua
 var ratelimitScript string
 
-// RateLimiter counts distinct calls from a caller number and from a source
+// Limiter counts distinct calls from a caller number and from a source
 // IP within a sliding window, mirroring the sorted-set technique in
 // internal/detectors/velocity but simplified to two independent counters.
-type RateLimiter struct {
+type Limiter struct {
 	Client       *redis.Client
 	WindowMillis int64
 	CallerLimit  int
@@ -27,7 +27,7 @@ type RateLimiter struct {
 // from the caller number and from the source IP within the window. Either
 // identifier may be empty, in which case its counter is skipped and
 // reported as zero.
-func (r RateLimiter) Counts(ctx context.Context, caller, sourceIP, callID string) (callerCount, ipCount int64, err error) {
+func (r Limiter) Counts(ctx context.Context, caller, sourceIP, callID string) (callerCount, ipCount int64, err error) {
 	if r.Client == nil {
 		return 0, 0, errRateLimitUnavailable
 	}
@@ -61,7 +61,7 @@ func (r RateLimiter) Counts(ctx context.Context, caller, sourceIP, callID string
 // Ping reports whether the Redis store backing this rate limiter (and
 // InstanceGuard, which shares the same client) is reachable, for the
 // backend's own health check.
-func (r RateLimiter) Ping(ctx context.Context) string {
+func (r Limiter) Ping(ctx context.Context) string {
 	if r.Client == nil {
 		return "not_configured"
 	}

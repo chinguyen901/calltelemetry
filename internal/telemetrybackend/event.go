@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"calltelemetry/internal/telemetrybackend/reporting"
 )
 
 // StartEvent is reported by the Asterisk AGI bridge when a call begins.
@@ -122,6 +124,9 @@ const (
 type Finding struct {
 	Code   string `json:"code"`
 	Detail string `json:"detail,omitempty"`
+	// Points overrides the code's fixed weight, for findings whose weight
+	// depends on which third-party feed matched.
+	Points int `json:"points,omitempty"`
 }
 
 // Verdict is the backend's own record of a call's checks, independent of
@@ -168,7 +173,11 @@ var points = map[string]int{
 func score(findings []Finding) int {
 	total := 0
 	for _, finding := range findings {
-		total += points[finding.Code]
+		if finding.Points != 0 {
+			total += finding.Points
+		} else {
+			total += points[finding.Code]
+		}
 	}
 	if total > 100 {
 		total = 100
@@ -189,18 +198,6 @@ func decide(points, verifyAt, warningAt int) Decision {
 	}
 }
 
-// DashboardEvent is the exact wire shape the dashboard's ingest endpoint accepts.
-type DashboardEvent struct {
-	Caller    string             `json:"caller"`
-	Called    string             `json:"called"`
-	Analytics DashboardAnalytics `json:"analytics"`
-}
-
-type DashboardAnalytics struct {
-	AlertLvl string         `json:"alert_lvl"`
-	Details  map[string]any `json:"details"`
-}
-
 func analysisDetails(v Verdict) map[string]any {
 	return map[string]any{
 		"checks":           v.Checks,
@@ -210,7 +207,7 @@ func analysisDetails(v Verdict) map[string]any {
 	}
 }
 
-func toDashboardEvent(v Verdict) DashboardEvent {
+func toDashboardEvent(v Verdict) reporting.Event {
 	details := map[string]any{
 		"call_id":    v.CallID,
 		"trunk":      v.Trunk,
@@ -241,16 +238,16 @@ func toDashboardEvent(v Verdict) DashboardEvent {
 	if v.DurationS != nil {
 		details["duration_seconds"] = *v.DurationS
 	}
-	return DashboardEvent{
+	return reporting.Event{
 		Caller: v.Caller, Called: v.Called,
-		Analytics: DashboardAnalytics{AlertLvl: string(v.Decision), Details: details},
+		Analytics: reporting.Analytics{AlertLvl: string(v.Decision), Details: details},
 	}
 }
 
 // toTrimmedDashboardEvent builds the same event without the raw/normalized
 // SIP header detail — for partner fraud services (e.g. ScamGuard) that only
 // need the call identity and the check outcomes, not the underlying headers.
-func toTrimmedDashboardEvent(v Verdict) DashboardEvent {
+func toTrimmedDashboardEvent(v Verdict) reporting.Event {
 	details := map[string]any{
 		"call_id":    v.CallID,
 		"trunk":      v.Trunk,
@@ -260,8 +257,8 @@ func toTrimmedDashboardEvent(v Verdict) DashboardEvent {
 	if v.DurationS != nil {
 		details["duration_seconds"] = *v.DurationS
 	}
-	return DashboardEvent{
+	return reporting.Event{
 		Caller: v.Caller, Called: v.Called,
-		Analytics: DashboardAnalytics{AlertLvl: string(v.Decision), Details: details},
+		Analytics: reporting.Analytics{AlertLvl: string(v.Decision), Details: details},
 	}
 }

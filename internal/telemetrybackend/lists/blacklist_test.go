@@ -1,9 +1,10 @@
-package telemetrybackend
+package lists
 
 import (
 	"net/netip"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestBlacklistConfirmedEntriesPersistAndReload(t *testing.T) {
@@ -102,7 +103,7 @@ func TestBlacklistFeedNetworksDoNotPersistAndConfirmedWinsOverFeed(t *testing.T)
 		t.Fatalf("LoadBlacklist: %v", err)
 	}
 
-	blacklist.ReplaceFeedNetworks([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, "public-feed")
+	blacklist.SetFeed("public-feed", 100, time.Now(), time.Time{}, []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")})
 	if entry, hit := blacklist.LookupIP(netip.MustParseAddr("198.51.100.20")); !hit || entry.Source != "public-feed" {
 		t.Fatalf("expected a public-feed hit, got %+v, %v", entry, hit)
 	}

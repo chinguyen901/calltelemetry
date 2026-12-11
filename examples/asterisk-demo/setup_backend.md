@@ -98,6 +98,7 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
   "redis_address": "127.0.0.1:6379",
   "dashboard_url": "http://127.0.0.1:8090/api/dashboard/telemetry",
   "additional_report_urls": [],
+  "default_country_code": "84",
   "blacklist": {
     "file": "blacklist.json",
     "public_feed_url": "",
@@ -111,7 +112,9 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
 
 - `rate_limit`/`duration`: ngưỡng demo rất thấp để test nhanh — **chỉnh lại theo traffic thật**
   trước khi dùng nghiêm túc (vd `caller_limit`/`ip_limit` cao hơn, `min_seconds` tuỳ loại hình gọi).
-- `blacklist.file`: tương đối, map vào `/opt/call-telemetry/config/blacklist.json` — tự tạo khi
+- `default_country_code`: mã quốc gia để chuẩn hoá số, nên `0987654321`, `84987654321` và
+  `+84 987 654 321` được coi là một số. Số máy lẻ (vd `1099`) giữ nguyên.
+- `blacklist.file`: chỉ dùng khi **không** bật PostgreSQL (xem mục bên dưới); tương đối, map vào `/opt/call-telemetry/config/blacklist.json` — tự tạo khi
   bạn gọi API hậu kiểm bên dưới, không cần tạo tay.
 - `redis_address`/`dashboard_url`: giữ nguyên nếu Redis và dashboard-api chạy cùng server (mặc định).
 - `additional_report_urls`: mảng URL phụ, dùng khi muốn 1 bên thứ 3 (vd ScamGuard) cũng nhận được
@@ -130,7 +133,30 @@ curl -X POST http://127.0.0.1:9070/v1/blacklist/networks \
   -H 'Content-Type: application/json' -d '{"network":"203.0.113.0/24","reason":"confirmed fraud"}'
 ```
 
-Sửa file xong thì:
+Gỡ một mục khỏi blacklist, hoặc thêm allowlist (dải IP nhà mạng, số của công ty; chỉ bỏ qua bước
+check blacklist, các check khác vẫn chạy):
+```sh
+curl -X DELETE 'http://127.0.0.1:9070/v1/blacklist?number=0987xxxxxx'
+curl -X POST http://127.0.0.1:9070/v1/allowlist \
+  -H 'Content-Type: application/json' -d '{"network":"198.51.100.0/24","reason":"SBC nhà mạng"}'
+```
+Các thao tác này cũng có trên dashboard.
+
+**PostgreSQL: đăng nhập, lịch sử cuộc gọi và blacklist bên thứ ba (khuyên dùng):**
+```sh
+sudo apt-get install -y postgresql
+cd /tmp/call-telemetry-package && sudo ./setup-database.sh
+```
+Script tạo tài khoản `admin`; mật khẩu nằm trong `/etc/call-telemetry/initial-admin-password` (chỉ
+root đọc được). Đăng nhập, đổi mật khẩu ở trang **Account** rồi xoá file đó. Quyền: `viewer` chỉ xem,
+`operator` sửa danh sách/rule, `admin` quản lý tài khoản. Lịch sử cuộc gọi tự xoá sau 90 ngày.
+
+Sau đó vào **Features & rules** trên dashboard: Download → xem trước → Import. Nếu tải lỗi
+`certificate signed by unknown authority` (mạng công ty ký lại HTTPS), xem cách xử lý trong
+[DEPLOY.md](DEPLOY.md). Dashboard chưa có TLS và API cổng 9070 của backend không có đăng nhập, nên cả hai
+chỉ nên nghe ở `127.0.0.1`.
+
+Sửa file cấu hình xong thì:
 ```sh
 sudo systemctl restart call-telemetry-backend
 ```
@@ -160,7 +186,7 @@ Không có file config riêng — set qua flag trong
 `/etc/systemd/system/call-telemetry-dashboard.service`:
 
 ```
-ExecStart=/opt/call-telemetry/bin/dashboard-api -demo -static /opt/call-telemetry/dashboard
+ExecStart=/opt/call-telemetry/bin/dashboard-api -demo -static /opt/call-telemetry/dashboard -telemetry-backend-url http://127.0.0.1:9070
 ```
 
 Mặc định bind `127.0.0.1:8090` — chủ đích không public ra mạng. Xem từ máy bạn qua SSH tunnel:
@@ -168,7 +194,14 @@ Mặc định bind `127.0.0.1:8090` — chủ đích không public ra mạng. Xe
 ```sh
 ssh -L 8090:127.0.0.1:8090 <user>@<server>
 ```
-rồi mở `http://127.0.0.1:8090/telemetry`.
+rồi mở `http://127.0.0.1:8090/telemetry`. Nếu cổng 8090 trên máy bạn đã bận, đổi số đầu, ví dụ
+`ssh -L 18090:127.0.0.1:8090 ...` rồi mở `http://127.0.0.1:18090`.
+
+Muốn mở thẳng trong mạng nội bộ (vd `http://192.168.56.10:8090`), thêm `DASHBOARD_BIND` và
+`DASHBOARD_ALLOW_HOST` vào `/etc/call-telemetry/dashboard.env`, đổi `dashboard_url` của backend sang
+địa chỉ đó và mở firewall chỉ cho mạng nội bộ: các lệnh nằm ở mục "Viewing the dashboard" trong
+[DEPLOY.md](DEPLOY.md). Hai file này giữ nguyên khi cài lại gói. Mật khẩu đi qua mạng không mã hoá,
+nên chỉ dùng trên mạng tin cậy.
 
 ## 7. Kiểm tra sau khi deploy
 
@@ -179,7 +212,8 @@ sudo asterisk -rx "dialplan show <context-của-bạn>"          # thấy 2 dòn
 journalctl -u call-telemetry-backend -f                      # theo dõi lúc có cuộc gọi thật
 ```
 
-Gọi thử 1 cuộc qua trunk thật, rồi:
+Gọi thử 1 cuộc qua trunk thật, rồi xem trang **Telemetry** trên dashboard. Nếu chưa bật đăng nhập, có
+thể kiểm tra bằng:
 ```sh
 curl -s "http://127.0.0.1:8090/api/dashboard/telemetry?limit=5"
 ```
@@ -207,6 +241,7 @@ Dialplan (`extensions.conf`) và `agi-bridge.json`/`backend.config.json` **khôn
 | `pjsip show endpoints` báo "Unavailable" | Bình thường nếu endpoint không có registered contact (vd nhận inbound không đăng ký, match theo IP) — không chặn cuộc gọi vào |
 | `cp: Text file busy` khi chạy lại `install.sh` | Đã fix trong `install.sh` hiện tại (tự `systemctl stop` trước khi copy binary) — nếu vẫn gặp, dừng tay 2 service rồi chạy lại |
 | Backend không nhận được event | Kiểm tra `agi-bridge.json`'s `backend_url` đúng `listen_address` của backend; `journalctl -u call-telemetry-backend` xem lỗi parse/validate |
+| Log backend báo `dashboard ingest rejected` với status 401 | `DASHBOARD_INGEST_TOKEN` trong `/etc/call-telemetry/backend.env` và `dashboard.env` phải giống nhau; sửa xong restart cả 2 service |
 | Dashboard không có dữ liệu dù backend nhận event | Kiểm tra `dashboard_url` trong `backend.config.json` trỏ đúng `dashboard-api`; `curl http://127.0.0.1:8090/api/dashboard/telemetry` trực tiếp để loại trừ |
 
 ## Đã test thật trên VM

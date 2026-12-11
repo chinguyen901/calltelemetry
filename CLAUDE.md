@@ -28,6 +28,10 @@ go vet ./...
 A few tests require live infrastructure and self-skip otherwise:
 - `internal/postgres/configuration_test.go` needs `CALLTELEMETRY_ADMIN_TEST_DATABASE_URL` pointed at a
   disposable, empty PostgreSQL database (it exercises real migrations/grants).
+- `internal/postgres/screening_test.go` needs `CALLTELEMETRY_SCREENING_TEST_DATABASE_URL`, also a
+  disposable, empty PostgreSQL database.
+- `internal/postgres/console_test.go` needs `CALLTELEMETRY_CONSOLE_TEST_DATABASE_URL`, another
+  disposable, empty PostgreSQL database.
 - `internal/shaken/verifier_test.go`, `internal/parserapi/shaken_test.go`,
   `internal/evaluationapi/shaken_test.go` exercise STIR/SHAKEN JWS/registry parsing against fixtures (no
   live services needed).
@@ -59,6 +63,13 @@ SIPp lab harness for generating/replaying synthetic INVITEs end-to-end (see
 go run ./cmd/sipp-lab -scenario list
 go run ./cmd/sipp-lab -scenario all -capture-only
 ```
+
+## Change tracking (mandatory)
+
+Every new feature and every architecture change gets a Markdown file under [docs/](docs/README.md), written
+in the same commit as the code: `docs/features/NNNN-name.md` or `docs/architecture/NNNN-name.md`, using the
+templates in `docs/README.md`, and listed in its index. When a feature is extended later, update its file's
+**Lịch sử** section instead of adding a new one. One feature is one commit.
 
 ## Architecture
 
@@ -152,34 +163,58 @@ never both, and `internal/detectors/identity` treats both inputs through the sam
 ## Secondary demo: Asterisk + call_telemetry_backend
 
 A second, independent stack for a user who already runs their own Asterisk (not the SBC pipeline
-above) — simpler, no mTLS, no PostgreSQL, deliberately decoupled from everything else in this repo.
+above) — simpler, no mTLS, PostgreSQL optional, deliberately decoupled from everything else in this repo.
 
 **Flow:** SIPp/real calls → Asterisk → `cmd/asterisk-agi` (classic AGI bridge, invoked by the dialplan
 once at call start and once from the hangup `h` extension) → `cmd/call-telemetry-backend` (runs the
 checks) → reuses `dashboard-api`'s `/api/dashboard/telemetry` endpoint → dashboard's "Telemetry" page.
 
 **Code:**
-- `internal/telemetrybackend/*.go` — all check logic: `blacklist.go` (confirmed-fraud numbers/networks
-  persisted to a local JSON file via the "hậu kiểm" add endpoints, plus a periodically refreshed public
-  IP feed merged in separately), `ratelimit.go` (Redis sliding-window, mirrors
-  `internal/detectors/velocity`'s technique but simplified to two independent counters: caller number
-  and source IP), `verstat.go` (a raw header-string classifier, **not** cryptographic — contrast with
-  `internal/shaken`), `useragent.go`, `duration.go`, `config.go`, `dashboard.go` (async client mirroring
-  `internal/postgres.AuditWriter`'s never-block-the-caller queue), `handler.go` (the `Engine` composition
-  root + plain unauthenticated HTTP API, intentionally — trusted local network only).
+- `internal/telemetrybackend/` — one folder (Go package) per logic; the root only composes them:
+  `handler.go` (the `Engine` composition root + plain unauthenticated HTTP API, intentionally — trusted
+  local network only), `listapi.go` (list/feed routes), `event.go` (events, `Verdict`, the per-code
+  scoring table), `config.go`. Sub-packages never import the root; only `feeds` imports `lists`.
+  - `lists/` — in-memory blacklist/allowlist/feed matching (every write is saved to an `EntryStore`
+    before it applies), JSON-file store, number matching via `default_country_code`.
+  - `feeds/` — fixed catalog of third-party IP sources and their parsers (no user-supplied URLs),
+    SSRF-guarded download, preview → CSV → import, auto-refresh, expiry; also `public_feed_url`.
+  - `ratelimit/` — Redis sliding window (mirrors `internal/detectors/velocity`'s technique, simplified to
+    two independent counters: caller number and source IP) plus the SIP-instance distinct-caller guard.
+  - `verstat/` — raw header-string classifier for verstat/attestation, **not** cryptographic (contrast
+    with `internal/shaken`).
+  - `useragent/`, `duration/` — two small checks.
+  - `reporting/` — async client mirroring `internal/postgres.AuditWriter`'s never-block-the-caller queue.
+  A new check goes in a new folder; see `docs/architecture/0001-backend-feature-folders.md`.
+- `internal/postgres/screening.go` + `migrations/005_screening.sql` — PostgreSQL `EntryStore`/`FeedStore`,
+  enabled by `SCREENING_DATABASE_URL`; feeds need it. Deliberately separate from `threat_indicators`,
+  which only accepts E.164 and is reloaded whole by evaluation-api every 10s.
 - `cmd/asterisk-agi/main.go` — implements the classic AGI text protocol directly (no library exists for
   it); reads `CHANNEL(pjsip,remote_addr)`, `PJSIP_HEADER(read,User-Agent)`,
   `PJSIP_HEADER(read,X-VerStat)` via `GET VARIABLE` commands.
 - `internal/dashboard/telemetry.go` (new) + small additions to `internal/dashboard/api.go` and
   `cmd/dashboard-api/main.go` — an in-memory `TelemetryStore` ring buffer, the ingest/list routes, and a
   `-static <dir>` flag so `dashboard-api` can serve the dashboard's production build itself (no Node.js
-  needed at runtime on a deployment target).
+  needed at runtime on a deployment target); `-bind`/`-allow-host` (or `DASHBOARD_BIND`/`DASHBOARD_ALLOW_HOST` in
+  `dashboard.env`) serve it on an internal network address instead of loopback.
 - `dashboard/src/telemetry.tsx` — the dashboard's "Telemetry" page, polls every 4s.
+- `internal/dashboard/accounts.go` + `internal/postgres/console.go` — dashboard sign-in, roles
+  (`viewer`/`operator`/`admin`, enforced centrally by `requiredRole`) and the change log, enabled by
+  `DASHBOARD_CONSOLE_DATABASE_URL`. The backend's call reports then need `DASHBOARD_INGEST_TOKEN`.
+- `internal/postgres/calls.go` — call history, one row per call (`migrations/006_dashboard_accounts.sql`).
+  Call-IDs are caller-controlled, so a report only completes a call that is still open.
+- `dashboard/src/account.tsx` — sign-in form, Account page, and `useCanEdit` for hiding controls.
+- `dashboard/src/lists.tsx` — the third-party source and allowlist panels on "Features & rules".
 - `examples/asterisk-demo/` — Asterisk config (`pjsip.conf`, `extensions.conf`), per-check SIPp scenarios
   and a runnable reference (`run-all-checks.sh`), and deployment packaging (`package.sh` builds static
   binaries + the dashboard's static build into `dist/call-telemetry-package/`; `install.sh` + the
   `systemd/` unit files install that package onto a target VM without touching its existing Asterisk
-  dialplan; `DEPLOY.md` has the full walkthrough).
+  dialplan; `setup-database.sh` adds PostgreSQL; `DEPLOY.md` has the full walkthrough).
+
+Third-party matches score per source (`SOURCE_IP_FEED_MATCH`, 10–40 points), never the 100 of a
+manually confirmed entry. The allowlist skips only the blacklist check, since caller numbers can be
+spoofed. Mutating dashboard routes require a JSON content type to block cross-site form posts. The
+backend's own API (port 9070) has no authentication and the dashboard has no TLS, so both stay on
+loopback or a trusted network.
 
 **Status (2026-12-05):** built and verified live end-to-end against a real Asterisk 20.6 + SIPp 3.7.2 +
 Redis stack (a WSL Ubuntu-24.04 distro, standing in for the user's eventual separate Asterisk VM) — not

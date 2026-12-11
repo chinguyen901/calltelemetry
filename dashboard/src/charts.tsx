@@ -44,6 +44,7 @@ export function ActivityChart({ buckets, range }: { buckets: Bucket[]; range: Ra
     return () => observer.disconnect()
   }, [])
 
+  const daily = range === '7d' || range === '30d'
   const values = buckets.map(sum)
   const height = 214
   const left = width >= 520 ? 51 : 29
@@ -110,8 +111,8 @@ export function ActivityChart({ buckets, range }: { buckets: Bucket[]; range: Ra
         {buckets.map((bucket, index) => index % displayEvery === 0 ? <text
           key={bucket.start} x={points[index].x} y={bottom + 18}
           textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}>
-          {(range === '7d' ? days : hours).format(new Date(bucket.start))}
-          {range !== '7d' ? <tspan x={points[index].x} dy="14">UTC</tspan> : null}
+          {(daily ? days : hours).format(new Date(bucket.start))}
+          {!daily ? <tspan x={points[index].x} dy="14">UTC</tspan> : null}
         </text> : null)}
         {current ? <g>
           <line x1={current.point.x} x2={current.point.x} y1={top} y2={bottom} className="hover-line" />

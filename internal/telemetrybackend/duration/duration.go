@@ -1,15 +1,15 @@
-package telemetrybackend
+package duration
 
-// DurationPolicy flags calls whose duration falls outside a configured
+// Policy flags calls whose duration falls outside a configured
 // range, e.g. abnormally short calls that hang up before any audio exchange.
-type DurationPolicy struct {
+type Policy struct {
 	MinSeconds float64
 	MaxSeconds float64 // zero means no upper bound
 }
 
 // Classify reports whether seconds falls outside the configured range, and
 // a human-readable reason when it does.
-func (p DurationPolicy) Classify(seconds float64) (string, bool) {
+func (p Policy) Classify(seconds float64) (string, bool) {
 	switch {
 	case p.MinSeconds > 0 && seconds < p.MinSeconds:
 		return "below_minimum", true

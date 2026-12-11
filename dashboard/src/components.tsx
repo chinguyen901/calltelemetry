@@ -119,11 +119,15 @@ const columns = [
   }),
 ]
 
+const callColumns = columns.map((entry) => entry.header === 'Trunk' ? column.accessor('caller', { header: 'Caller' }) : entry)
+
 export function EvaluationsTable({ items, label, emptyText }: {
   items: Evaluation[]; label: string; emptyText: string
 }) {
   const [selected, setSelected] = useState<Evaluation | null>(null)
-  const table = useReactTable({ data: items, columns, getCoreRowModel: getCoreRowModel() })
+  const table = useReactTable({
+    data: items, columns: items.some(({ caller }) => caller) ? callColumns : columns, getCoreRowModel: getCoreRowModel(),
+  })
   const hasRows = items.length > 0
   return <>
     <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
@@ -158,6 +162,7 @@ function EvaluationDialog({ row, onDismiss }: { row: Evaluation; onDismiss: () =
     if (dialog && !dialog.open) dialog.showModal()
   }, [])
   const detail = [
+    ...(row.caller ? [['Caller', row.caller], ['Called', row.called ?? '—']] : []),
     ['Trunk', row.trunk],
     ['Risk score', row.risk_score === null ? 'Unavailable' : `${row.risk_score} / 100`],
     ['Evaluation status', row.status ? humanize(row.status) : '—'],

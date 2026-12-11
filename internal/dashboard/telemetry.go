@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,9 +33,23 @@ type TelemetryIngest struct {
 
 var ErrTelemetryInvalid = errors.New("caller, called, and analytics.alert_lvl are required")
 
+// Check reports whether the event has the fields every reader relies on.
+func (i TelemetryIngest) Check() error {
+	if i.Caller == "" || i.Called == "" || i.Analytics.AlertLvl == "" {
+		return ErrTelemetryInvalid
+	}
+	return nil
+}
+
+// TelemetryLog keeps reported calls. List returns the newest first.
+type TelemetryLog interface {
+	Record(context.Context, TelemetryIngest) (TelemetryEvent, error)
+	List(ctx context.Context, limit int) ([]TelemetryEvent, error)
+}
+
 // TelemetryStore is a thread-safe bounded ring buffer of recently ingested
-// telemetry events. It is deliberately in-memory, not Postgres-backed, to
-// keep the ingest endpoint free of new migrations for this demo.
+// telemetry events, for running without PostgreSQL. postgres.CallHistory is
+// the durable TelemetryLog.
 type TelemetryStore struct {
 	mu      sync.Mutex
 	events  []TelemetryEvent
@@ -50,9 +65,9 @@ func NewTelemetryStore(maxSize int) *TelemetryStore {
 	return &TelemetryStore{events: make([]TelemetryEvent, maxSize), maxSize: maxSize}
 }
 
-func (s *TelemetryStore) Record(ingest TelemetryIngest) (TelemetryEvent, error) {
-	if ingest.Caller == "" || ingest.Called == "" || ingest.Analytics.AlertLvl == "" {
-		return TelemetryEvent{}, ErrTelemetryInvalid
+func (s *TelemetryStore) Record(_ context.Context, ingest TelemetryIngest) (TelemetryEvent, error) {
+	if err := ingest.Check(); err != nil {
+		return TelemetryEvent{}, err
 	}
 	event := TelemetryEvent{
 		ReceivedAt: time.Now().UTC(), Caller: ingest.Caller, Called: ingest.Called,
@@ -69,7 +84,7 @@ func (s *TelemetryStore) Record(ingest TelemetryIngest) (TelemetryEvent, error) 
 }
 
 // List returns the most recent events, newest first, up to limit.
-func (s *TelemetryStore) List(limit int) []TelemetryEvent {
+func (s *TelemetryStore) List(_ context.Context, limit int) ([]TelemetryEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if limit <= 0 || limit > s.count {
@@ -80,7 +95,7 @@ func (s *TelemetryStore) List(limit int) []TelemetryEvent {
 		index := (s.next - 1 - i + s.maxSize) % s.maxSize
 		result = append(result, s.events[index])
 	}
-	return result
+	return result, nil
 }
 
 func (c Config) registerTelemetryRoutes(mux *http.ServeMux) {
@@ -100,9 +115,14 @@ func (c Config) registerTelemetryRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "The telemetry event is invalid.")
 			return
 		}
-		event, err := c.Telemetry.Record(ingest)
-		if err != nil {
+		event, err := c.Telemetry.Record(r.Context(), ingest)
+		if errors.Is(err, ErrTelemetryInvalid) {
 			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil {
+			c.Logger.Error("call history write failed", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "Call history is temporarily unavailable.")
 			return
 		}
 		writeJSON(w, http.StatusCreated, event)
@@ -117,6 +137,12 @@ func (c Config) registerTelemetryRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, "limit must be between 1 and 500.")
 			return
 		}
-		writeJSON(w, http.StatusOK, c.Telemetry.List(limit))
+		events, err := c.Telemetry.List(r.Context(), limit)
+		if err != nil {
+			c.Logger.Warn("call history query failed", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "Call history is temporarily unavailable.")
+			return
+		}
+		writeJSON(w, http.StatusOK, events)
 	})
 }

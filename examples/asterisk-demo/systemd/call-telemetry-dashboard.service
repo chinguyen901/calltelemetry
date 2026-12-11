@@ -1,12 +1,17 @@
 [Unit]
 Description=Call Telemetry dashboard API and static UI
-After=network.target
+After=network-online.target postgresql.service
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=call-telemetry
 Group=call-telemetry
 WorkingDirectory=/opt/call-telemetry
+# Written by setup-database.sh; without it there is no sign-in and call
+# history is only kept in memory. DASHBOARD_BIND and DASHBOARD_ALLOW_HOST
+# there serve the dashboard on an internal network address; see DEPLOY.md.
+EnvironmentFile=-/etc/call-telemetry/dashboard.env
 ExecStart=/opt/call-telemetry/bin/dashboard-api -demo -static /opt/call-telemetry/dashboard -telemetry-backend-url http://127.0.0.1:9070
 Restart=on-failure
 RestartSec=2

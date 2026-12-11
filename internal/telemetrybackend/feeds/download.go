@@ -1,4 +1,4 @@
-package telemetrybackend
+package feeds
 
 import (
 	"context"
@@ -13,15 +13,22 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"calltelemetry/internal/telemetrybackend/lists"
 )
 
 const feedSizeLimit = 8 << 20 // FireHOL-sized IP feeds stay well under this.
 
-// StartFeedRefresh periodically downloads a public IP-network feed (one
+// PublicFeedPoints is the weight of a match in the single feed configured by
+// blacklist.public_feed_url: the full weight of a confirmed entry, unlike the
+// catalog's sources.
+const PublicFeedPoints = 100
+
+// StartPublicRefresh periodically downloads a public IP-network feed (one
 // CIDR or address per line, '#' comments allowed, e.g. FireHOL's
 // firehol_level1.netset) and merges it into blacklist's feed networks. It
 // never touches locally confirmed entries. A no-op if feedURL is empty.
-func StartFeedRefresh(ctx context.Context, feedURL string, interval time.Duration, blacklist *Blacklist, logger *slog.Logger) {
+func StartPublicRefresh(ctx context.Context, feedURL string, interval time.Duration, blacklist *lists.Blacklist, logger *slog.Logger) {
 	if feedURL == "" {
 		return
 	}
@@ -35,7 +42,7 @@ func StartFeedRefresh(ctx context.Context, feedURL string, interval time.Duratio
 			logger.Warn("public IP blacklist feed refresh failed", "error", err)
 			return
 		}
-		blacklist.ReplaceFeedNetworks(prefixes, "public-feed")
+		blacklist.SetFeed("public-feed", PublicFeedPoints, time.Now().UTC(), time.Time{}, prefixes)
 		logger.Info("public IP blacklist feed refreshed", "networks", len(prefixes))
 	}
 	go func() {

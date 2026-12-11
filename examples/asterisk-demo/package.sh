@@ -37,9 +37,12 @@ cp "$demo_dir/blacklist.json" "$out/config/blacklist.json"
 cp "$demo_dir/pjsip.conf" "$demo_dir/extensions.conf" "$out/asterisk/"
 cp "$demo_dir"/invite*.xml "$demo_dir"/scenarios/*.csv "$out/scenarios/"
 cp "$demo_dir/systemd/"*.service "$out/systemd/"
-cp "$demo_dir/install.sh" "$out/install.sh"
+cp "$demo_dir/install.sh" "$demo_dir/setup-database.sh" "$out/"
+mkdir -p "$out/migrations"
+cp "$repo_root/migrations/001_evaluation.sql" "$repo_root/migrations/005_screening.sql" \
+  "$repo_root/migrations/006_dashboard_accounts.sql" "$out/migrations/"
 cp "$demo_dir/DEPLOY.md" "$out/README.md"
-chmod +x "$out/install.sh" "$out/bin/"*
+chmod +x "$out/install.sh" "$out/setup-database.sh" "$out/bin/"*
 
 echo "==> Package ready at $out"
 echo "    Copy it to the target VM (e.g. rsync/scp the whole 'call-telemetry-package' directory), then run ./install.sh there."

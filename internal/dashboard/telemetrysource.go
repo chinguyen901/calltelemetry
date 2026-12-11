@@ -7,9 +7,8 @@ import (
 )
 
 // TelemetrySource implements Source (and therefore backs the Overview and
-// Evaluations pages) by reading the same in-memory TelemetryStore the
-// Asterisk demo's Telemetry page already uses — there is no PostgreSQL
-// audit trail in this demo, just the ring buffer of reported calls.
+// Evaluations pages) from the in-memory TelemetryStore, for running without
+// PostgreSQL.
 type TelemetrySource struct {
 	Store *TelemetryStore
 }
@@ -18,9 +17,13 @@ func NewTelemetrySource(store *TelemetryStore) *TelemetrySource {
 	return &TelemetrySource{Store: store}
 }
 
-func (s *TelemetrySource) Overview(_ context.Context, window Window) (Overview, error) {
+func (s *TelemetrySource) Overview(ctx context.Context, window Window) (Overview, error) {
 	result := NewOverview(window)
-	for _, event := range s.Store.List(0) {
+	events, err := s.Store.List(ctx, 0)
+	if err != nil {
+		return result, err
+	}
+	for _, event := range events {
 		if event.ReceivedAt.Before(window.Start) || !event.ReceivedAt.Before(window.End) {
 			continue
 		}
@@ -32,10 +35,14 @@ func (s *TelemetrySource) Overview(_ context.Context, window Window) (Overview, 
 	return result, nil
 }
 
-func (s *TelemetrySource) Evaluations(_ context.Context, filter Filter) (Page, error) {
+func (s *TelemetrySource) Evaluations(ctx context.Context, filter Filter) (Page, error) {
 	query := strings.ToLower(filter.Search)
 	matched := make([]Evaluation, 0)
-	for _, event := range s.Store.List(0) {
+	events, err := s.Store.List(ctx, 0)
+	if err != nil {
+		return Page{}, err
+	}
+	for _, event := range events {
 		if event.ReceivedAt.Before(filter.Start) || !event.ReceivedAt.Before(filter.End) {
 			continue
 		}
@@ -50,7 +57,7 @@ func (s *TelemetrySource) Evaluations(_ context.Context, filter Filter) (Page, e
 				continue
 			}
 		}
-		matched = append(matched, toEvaluation(event))
+		matched = append(matched, EvaluationOf(event))
 	}
 	total := int64(len(matched))
 	start := min((filter.Page-1)*filter.Limit, len(matched))
@@ -60,7 +67,8 @@ func (s *TelemetrySource) Evaluations(_ context.Context, filter Filter) (Page, e
 
 func (s *TelemetrySource) Check(context.Context) error { return nil }
 
-func toEvaluation(event TelemetryEvent) Evaluation {
+// EvaluationOf presents a reported call as a row of the Evaluations page.
+func EvaluationOf(event TelemetryEvent) Evaluation {
 	observedAt := event.ReceivedAt
 	if parsed, err := time.Parse(time.RFC3339Nano, digString(event.Details, "checked_at")); err == nil {
 		observedAt = parsed
@@ -93,7 +101,7 @@ func toEvaluation(event TelemetryEvent) Evaluation {
 		}
 	}
 	return Evaluation{
-		RequestID: digString(event.Details, "call_id"), Trunk: digString(event.Details, "trunk"),
+		RequestID: digString(event.Details, "call_id"), Caller: event.Caller, Called: event.Called, Trunk: digString(event.Details, "trunk"),
 		RecordedAt: event.ReceivedAt, ObservedAt: observedAt, Action: event.AlertLevel,
 		RiskScore: riskScore, Status: "completed", PolicyVersion: "-",
 		DurationMS: durationMS, ReasonCodes: reasonCodes, Checks: checks,

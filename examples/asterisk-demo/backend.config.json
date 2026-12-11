@@ -3,6 +3,7 @@
   "redis_address": "127.0.0.1:6379",
   "dashboard_url": "http://127.0.0.1:8090/api/dashboard/telemetry",
   "additional_report_urls": [],
+  "default_country_code": "84",
   "blacklist": {
     "file": "blacklist.json",
     "public_feed_url": "",

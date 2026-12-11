@@ -6,21 +6,28 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+
+	"calltelemetry/internal/telemetrybackend/duration"
+	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
+	"calltelemetry/internal/telemetrybackend/reporting"
+	"calltelemetry/internal/telemetrybackend/useragent"
+	"calltelemetry/internal/telemetrybackend/verstat"
 )
 
 func newTestEngine(t *testing.T) *Engine {
 	t.Helper()
-	blacklist, err := LoadBlacklist(filepath.Join(t.TempDir(), "blacklist.json"))
+	blacklist, err := lists.LoadBlacklist(filepath.Join(t.TempDir(), "blacklist.json"))
 	if err != nil {
-		t.Fatalf("LoadBlacklist: %v", err)
+		t.Fatalf("lists.LoadBlacklist: %v", err)
 	}
 	if err := blacklist.AddNumber("+19995550000", "test fixture"); err != nil {
 		t.Fatalf("AddNumber: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	dashboard := NewDashboardClient(nil, nil, logger) // no URLs: Submit is a no-op, no network calls
-	return NewEngine(blacklist, RateLimiter{}, InstanceGuard{}, NewUserAgentMatcher(nil),
-		DurationPolicy{MinSeconds: 1.5}, 30, 70, dashboard, logger)
+	dashboard := reporting.NewClient(nil, nil, "", logger) // no URLs: Submit is a no-op, no network calls
+	return NewEngine(blacklist, ratelimit.Limiter{}, ratelimit.InstanceGuard{}, useragent.NewMatcher(nil),
+		duration.Policy{MinSeconds: 1.5}, 30, 70, dashboard, logger)
 }
 
 func TestEngineHandleStartFlagsBlacklistedNumberAsWarning(t *testing.T) {
@@ -124,8 +131,8 @@ func TestEngineHandleStartFallsBackToVerstatInFromHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleStart: %v", err)
 	}
-	if verdict.Checks["verstat"] != string(VerStatFailed) {
-		t.Fatalf("verstat check = %q, want %q", verdict.Checks["verstat"], VerStatFailed)
+	if verdict.Checks["verstat"] != string(verstat.Failed) {
+		t.Fatalf("verstat check = %q, want %q", verdict.Checks["verstat"], verstat.Failed)
 	}
 	found := false
 	for _, finding := range verdict.Findings {

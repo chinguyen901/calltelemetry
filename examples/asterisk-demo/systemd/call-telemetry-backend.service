@@ -1,6 +1,6 @@
 [Unit]
 Description=Call Telemetry backend (Asterisk call screening)
-After=network.target redis-server.service
+After=network.target redis-server.service postgresql.service
 Wants=redis-server.service
 
 [Service]
@@ -8,6 +8,8 @@ Type=simple
 User=call-telemetry
 Group=call-telemetry
 WorkingDirectory=/opt/call-telemetry
+# Written by setup-database.sh; without it lists are kept in blacklist.json.
+EnvironmentFile=-/etc/call-telemetry/backend.env
 ExecStart=/opt/call-telemetry/bin/call-telemetry-backend -config /opt/call-telemetry/config/backend.config.json
 Restart=on-failure
 RestartSec=2

@@ -29,7 +29,12 @@ mkdir -p "$INSTALL_DIR"
 rm -rf "$INSTALL_DIR/dashboard"
 cp -r "$PACKAGE_DIR/bin" "$PACKAGE_DIR/dashboard" "$PACKAGE_DIR/scenarios" "$INSTALL_DIR/"
 mkdir -p "$INSTALL_DIR/config"
-cp "$PACKAGE_DIR/config/backend.config.json" "$PACKAGE_DIR/config/agi-bridge.json" "$INSTALL_DIR/config/"
+if [ -f "$INSTALL_DIR/config/backend.config.json" ]; then
+  echo "==> backend.config.json already exists, leaving it as-is (new defaults are in backend.config.json.new)"
+  cp "$PACKAGE_DIR/config/backend.config.json" "$INSTALL_DIR/config/backend.config.json.new"
+else
+  cp "$PACKAGE_DIR/config/backend.config.json" "$INSTALL_DIR/config/"
+fi
 
 # blacklist.json is live data (hậu kiểm entries, plus anything another
 # service like ScamGuard has pushed via POST /v1/blacklist/*) — seed it from
@@ -47,7 +52,9 @@ chown -R call-telemetry:call-telemetry "$INSTALL_DIR"
 
 echo "==> Installing the AGI bridge's own config"
 mkdir -p /etc/call-telemetry
-cp "$PACKAGE_DIR/config/agi-bridge.json" /etc/call-telemetry/agi-bridge.json
+if [ ! -f /etc/call-telemetry/agi-bridge.json ]; then
+  cp "$PACKAGE_DIR/config/agi-bridge.json" /etc/call-telemetry/agi-bridge.json
+fi
 
 echo "==> Installing the AGI bridge binary for Asterisk"
 mkdir -p "$AGI_BIN_DIR"

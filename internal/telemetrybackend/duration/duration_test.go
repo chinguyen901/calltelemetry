@@ -1,9 +1,9 @@
-package telemetrybackend
+package duration
 
 import "testing"
 
 func TestDurationPolicyClassify(t *testing.T) {
-	policy := DurationPolicy{MinSeconds: 1.5, MaxSeconds: 3600}
+	policy := Policy{MinSeconds: 1.5, MaxSeconds: 3600}
 	for _, test := range []struct {
 		name        string
 		seconds     float64
@@ -22,7 +22,7 @@ func TestDurationPolicyClassify(t *testing.T) {
 	}
 
 	t.Run("zero max means unbounded", func(t *testing.T) {
-		unbounded := DurationPolicy{MinSeconds: 1.5}
+		unbounded := Policy{MinSeconds: 1.5}
 		if _, abnormal := unbounded.Classify(1_000_000); abnormal {
 			t.Fatalf("expected no maximum to apply when MaxSeconds is zero")
 		}

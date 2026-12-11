@@ -4,6 +4,7 @@ export const ranges = [
   { value: '1h', label: 'Last hour' },
   { value: '24h', label: 'Last 24 hours' },
   { value: '7d', label: 'Last 7 days' },
+  { value: '30d', label: 'Last 30 days' },
 ] as const
 export type Range = (typeof ranges)[number]['value']
 
@@ -25,6 +26,9 @@ export type Overview = {
 
 export type Evaluation = {
   request_id: string
+  // Only calls reported by call-telemetry-backend carry the numbers.
+  caller?: string
+  called?: string
   trunk: string
   recorded_at: string
   observed_at: string
@@ -78,13 +82,61 @@ function read<T>(path: string, signal: AbortSignal) {
   return request<T>(path, { signal })
 }
 
-function send<T>(path: string, method: 'POST' | 'PUT', body: object) {
+function send<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body: object) {
   return request<T>(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
 }
+
+export const roles = [
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'operator', label: 'Operator' },
+  { value: 'admin', label: 'Admin' },
+] as const
+export type Role = (typeof roles)[number]['value']
+
+export const sessionQuery = queryOptions({
+  queryKey: ['session'],
+  queryFn: ({ signal }) => read<{ login_required: boolean; username: string; role: Role | '' }>('session', signal),
+})
+
+export function signIn(credentials: { username: string; password: string }) {
+  return send('session', 'POST', credentials)
+}
+
+export function signOut() {
+  return send('session', 'DELETE', {})
+}
+
+export function changePassword(passwords: { current: string; new: string }) {
+  return send('password', 'PUT', passwords)
+}
+
+export type Account = { username: string; role: Role; disabled: boolean; created_at: string }
+
+export const accountsQuery = queryOptions({
+  queryKey: ['accounts'],
+  queryFn: ({ signal }) => read<Account[]>('accounts', signal),
+})
+
+export function createAccount(account: { username: string; password: string; role: Role }) {
+  return send('accounts', 'POST', account)
+}
+
+export type AccountUpdate = { password?: string; role?: Role; disabled?: boolean }
+
+export function updateAccount(username: string, change: AccountUpdate) {
+  return send(`accounts/${encodeURIComponent(username)}`, 'PUT', change)
+}
+
+export const actionsQuery = queryOptions({
+  queryKey: ['actions'],
+  queryFn: ({ signal }) => read<{
+    username: string; action: string; detail: string; status: number; occurred_at: string
+  }[]>('actions', signal),
+})
 
 export function overviewQuery(range: Range) {
   return queryOptions({
@@ -220,6 +272,71 @@ export type BlacklistImportResult = { numbers_added: number; networks_added: num
 
 export function importBlacklist(numbers: BlacklistImportEntry[], networks: BlacklistImportEntry[]) {
   return send<BlacklistImportResult>('blacklist/import', 'POST', { numbers, networks })
+}
+
+export type ListedPattern = { kind: 'number' | 'network'; value: string }
+
+export const allowlistQuery = queryOptions({
+  queryKey: ['allowlist'],
+  queryFn: ({ signal }) => read<{ numbers: BlacklistEntry[]; networks: BlacklistEntry[] }>('allowlist', signal),
+})
+
+export function addAllowed({ kind, value, reason }: ListedPattern & { reason: string }) {
+  return send('allowlist', 'POST', { [kind]: value, reason })
+}
+
+export function removeListed(list: 'allowlist' | 'blacklist', { kind, value }: ListedPattern) {
+  return send(`${list}?${new URLSearchParams({ [kind]: value })}`, 'DELETE', {})
+}
+
+export type Feed = {
+  id: string
+  name: string
+  description: string
+  homepage: string
+  terms: string
+  commercial_use: 'allowed' | 'unconfirmed'
+  points: number
+  job: '' | 'downloading' | 'importing'
+  error: string
+  imported: { auto_refresh: boolean; imported_at: string; expires_at: string; entries: number } | null
+  preview: {
+    id: string
+    accepted: number
+    rejected: number
+    added: number
+    removed: number
+    sample: string[]
+    rejected_sample: string[]
+    warning?: string
+  } | null
+}
+
+export const feedsQuery = queryOptions({
+  queryKey: ['feeds'],
+  queryFn: ({ signal }) => read<Feed[]>('feeds', signal),
+  // Downloads and imports run in the background on the backend.
+  refetchInterval: ({ state }) => state.data?.some((feed) => feed.job !== '') ? 1_000 : 60_000,
+})
+
+export type FeedAction =
+  | { type: 'preview' }
+  | { type: 'import'; previewID: string; autoRefresh: boolean }
+  | { type: 'auto-refresh'; enabled: boolean }
+  | { type: 'remove' }
+
+export function changeFeed(id: string, action: FeedAction) {
+  const path = `feeds/${encodeURIComponent(id)}`
+  switch (action.type) {
+    case 'preview': return send(`${path}/preview`, 'POST', {})
+    case 'import': return send(`${path}/import`, 'POST', { preview_id: action.previewID, auto_refresh: action.autoRefresh })
+    case 'auto-refresh': return send(path, 'PUT', { auto_refresh: action.enabled })
+    case 'remove': return send(path, 'DELETE', {})
+  }
+}
+
+export function feedPreviewURL(id: string, previewID: string) {
+  return `/api/dashboard/feeds/${encodeURIComponent(id)}/previews/${encodeURIComponent(previewID)}`
 }
 
 export type BackendConfig = {

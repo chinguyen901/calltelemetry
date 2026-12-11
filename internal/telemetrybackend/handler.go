@@ -12,6 +12,14 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"calltelemetry/internal/telemetrybackend/duration"
+	"calltelemetry/internal/telemetrybackend/feeds"
+	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
+	"calltelemetry/internal/telemetrybackend/reporting"
+	"calltelemetry/internal/telemetrybackend/useragent"
+	"calltelemetry/internal/telemetrybackend/verstat"
 )
 
 const (
@@ -23,15 +31,17 @@ const (
 // Engine runs the configured checks for one call and reports verdicts to
 // the dashboard. It is the composition root for the backend's detectors.
 type Engine struct {
-	Blacklist  *Blacklist
-	Limiter    RateLimiter
-	Instances  InstanceGuard
-	UserAgents UserAgentMatcher
-	Duration   DurationPolicy
+	Blacklist  *lists.Blacklist
+	Limiter    ratelimit.Limiter
+	Instances  ratelimit.InstanceGuard
+	UserAgents useragent.Matcher
+	Duration   duration.Policy
 	VerifyAt   int
 	WarningAt  int
-	Dashboard  *DashboardClient
+	Dashboard  *reporting.Client
 	Logger     *slog.Logger
+	// Feeds is nil unless PostgreSQL storage is configured.
+	Feeds *feeds.Manager
 
 	mu      sync.Mutex
 	pending map[string]pendingCall
@@ -42,10 +52,10 @@ type pendingCall struct {
 	expiresAt time.Time
 }
 
-func NewEngine(blacklist *Blacklist, limiter RateLimiter, instances InstanceGuard, userAgents UserAgentMatcher,
-	duration DurationPolicy, verifyAt, warningAt int, dashboard *DashboardClient, logger *slog.Logger) *Engine {
+func NewEngine(blacklist *lists.Blacklist, limiter ratelimit.Limiter, instances ratelimit.InstanceGuard, userAgents useragent.Matcher,
+	durationPolicy duration.Policy, verifyAt, warningAt int, dashboard *reporting.Client, logger *slog.Logger) *Engine {
 	return &Engine{
-		Blacklist: blacklist, Limiter: limiter, Instances: instances, UserAgents: userAgents, Duration: duration,
+		Blacklist: blacklist, Limiter: limiter, Instances: instances, UserAgents: userAgents, Duration: durationPolicy,
 		VerifyAt: verifyAt, WarningAt: warningAt,
 		Dashboard: dashboard, Logger: logger,
 		pending: make(map[string]pendingCall),
@@ -65,10 +75,10 @@ func (e *Engine) HandleStart(ctx context.Context, event StartEvent) (Verdict, er
 	// whichever of those two headers actually carries it.
 	verstatRaw := event.VerStat
 	if verstatRaw == "" {
-		verstatRaw = ExtractVerStatParam(event.From)
+		verstatRaw = verstat.ExtractParam(event.From)
 	}
 	if verstatRaw == "" {
-		verstatRaw = ExtractVerStatParam(event.PAssertedIdentity)
+		verstatRaw = verstat.ExtractParam(event.PAssertedIdentity)
 	}
 
 	// Build the initial verdict with the raw verstat and attestation values, which will be classified later.
@@ -80,43 +90,51 @@ func (e *Engine) HandleStart(ctx context.Context, event StartEvent) (Verdict, er
 		Checks: map[string]string{}, CheckedAt: time.Now().UTC(),
 	}
 
-	// Check number and source IP against the blacklist. If either is found, add a finding and mark the check as "match"; otherwise mark it as "clear". If the source IP is invalid, mark the check as "not_applicable".
-	if entry, hit := e.Blacklist.LookupNumber(event.Caller); hit {
+	// The allowlist only exempts a value from its own blacklist check: the
+	// caller number is an unverified claim, so every other check still runs.
+	if e.Blacklist.AllowsNumber(event.Caller) {
+		verdict.Checks["number_blacklist"] = "allowlisted"
+	} else if entry, hit := e.Blacklist.LookupNumber(event.Caller); hit {
 		verdict.Findings = append(verdict.Findings, Finding{Code: "NUMBER_BLACKLIST_MATCH", Detail: entry.Source})
 		verdict.Checks["number_blacklist"] = "match"
 	} else {
 		verdict.Checks["number_blacklist"] = "clear"
 	}
 
-	// Check the source IP against the blacklist. If it's a valid IP and found in the blacklist, add a finding and mark the check as "match"; if it's valid but not found, mark it as "clear"; if it's invalid, mark it as "not_applicable".
-	if address, err := netip.ParseAddr(event.SourceIP); err == nil {
-		if entry, hit := e.Blacklist.LookupIP(address); hit {
-			verdict.Findings = append(verdict.Findings, Finding{Code: "SOURCE_IP_BLACKLIST_MATCH", Detail: entry.Source})
-			verdict.Checks["ip_blacklist"] = "match"
-		} else {
-			verdict.Checks["ip_blacklist"] = "clear"
-		}
-	} else {
+	if address, err := netip.ParseAddr(event.SourceIP); err != nil {
 		verdict.Checks["ip_blacklist"] = "not_applicable"
+	} else if e.Blacklist.AllowsIP(address) {
+		verdict.Checks["ip_blacklist"] = "allowlisted"
+	} else if entry, hit := e.Blacklist.LookupIP(address); hit {
+		finding := Finding{Code: "SOURCE_IP_BLACKLIST_MATCH", Detail: entry.Source}
+		// Third-party feeds are weaker evidence than a manual confirmation,
+		// so they carry their own code and weight.
+		if entry.Points != 0 && entry.Points != points["SOURCE_IP_BLACKLIST_MATCH"] {
+			finding.Code, finding.Points = "SOURCE_IP_FEED_MATCH", entry.Points
+		}
+		verdict.Findings = append(verdict.Findings, finding)
+		verdict.Checks["ip_blacklist"] = "match"
+	} else {
+		verdict.Checks["ip_blacklist"] = "clear"
 	}
 
 	// Check STIR/SHAKEN verstat and attestation. If verstat is missing or failed, add a finding; if attestation is "gateway", add a finding. Record the classified values in the checks.
-	verstat := ClassifyVerStat(verstatRaw)
-	verdict.Checks["verstat"] = string(verstat)
-	switch verstat {
-	case VerStatFailed:
+	verstatResult := verstat.Classify(verstatRaw)
+	verdict.Checks["verstat"] = string(verstatResult)
+	switch verstatResult {
+	case verstat.Failed:
 		verdict.Findings = append(verdict.Findings, Finding{Code: "VERSTAT_FAILED"})
-	case VerStatMissing:
+	case verstat.Missing:
 		verdict.Findings = append(verdict.Findings, Finding{Code: "VERSTAT_MISSING"})
 	}
 
 	// Unlike verstat, most real deployments simply don't send this header at
 	// all yet, so "missing" is shown for visibility but — unlike
-	// AttestationGateway — isn't itself a finding; that would flag nearly
+	// verstat.AttestationGateway — isn't itself a finding; that would flag nearly
 	// every call and swamp the signal.
-	attestation := ClassifyAttestation(event.Attestation)
+	attestation := verstat.ClassifyAttestation(event.Attestation)
 	verdict.Checks["attestation"] = string(attestation)
-	if attestation == AttestationGateway {
+	if attestation == verstat.AttestationGateway {
 		verdict.Findings = append(verdict.Findings, Finding{Code: "ATTESTATION_GATEWAY"})
 	}
 
@@ -176,10 +194,10 @@ func (e *Engine) HandleEnd(_ context.Context, event EndEvent) (Verdict, error) {
 	}
 	verdict := e.takePending(event.CallID)
 	verdict.CallID = event.CallID
-	duration := event.DurationSec
-	verdict.DurationS = &duration
+	seconds := event.DurationSec
+	verdict.DurationS = &seconds
 	verdict.CheckedAt = time.Now().UTC()
-	if reason, abnormal := e.Duration.Classify(duration); abnormal {
+	if reason, abnormal := e.Duration.Classify(seconds); abnormal {
 		verdict.Findings = append(verdict.Findings, Finding{Code: "ABNORMAL_DURATION", Detail: reason})
 	}
 	verdict.Score = score(verdict.Findings)
@@ -207,7 +225,7 @@ func (e *Engine) AddNetwork(network, reason string) error {
 // call — the same "hậu kiểm" semantics as AddNumber/AddNetwork, just many at
 // once (e.g. a CSV/JSON upload from the dashboard, or another fraud-intel
 // service pushing its own list).
-func (e *Engine) ImportBlacklist(numbers, networks []ImportEntry) (numbersResult, networksResult ImportResult) {
+func (e *Engine) ImportBlacklist(numbers, networks []lists.ImportEntry) (numbersResult, networksResult lists.ImportResult) {
 	return e.Blacklist.ImportNumbers(numbers), e.Blacklist.ImportNetworks(networks)
 }
 
@@ -299,7 +317,7 @@ func (e *Engine) Handler() http.Handler {
 			return
 		}
 		if err := e.AddNumber(input.Number, input.Reason); err != nil {
-			writeTelemetryError(w, http.StatusBadRequest, err.Error())
+			e.writeListError(w, err)
 			return
 		}
 		writeTelemetryJSON(w, http.StatusCreated, map[string]string{"status": "added"})
@@ -313,15 +331,15 @@ func (e *Engine) Handler() http.Handler {
 			return
 		}
 		if err := e.AddNetwork(input.Network, input.Reason); err != nil {
-			writeTelemetryError(w, http.StatusBadRequest, err.Error())
+			e.writeListError(w, err)
 			return
 		}
 		writeTelemetryJSON(w, http.StatusCreated, map[string]string{"status": "added"})
 	})
 	mux.HandleFunc("POST /v1/blacklist/import", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Numbers  []ImportEntry `json:"numbers"`
-			Networks []ImportEntry `json:"networks"`
+			Numbers  []lists.ImportEntry `json:"numbers"`
+			Networks []lists.ImportEntry `json:"networks"`
 		}
 		if !decodeTelemetryBody(w, r, &input, maxImportBody) {
 			return
@@ -333,6 +351,7 @@ func (e *Engine) Handler() http.Handler {
 			"errors":         append(numbersResult.Errors, networksResult.Errors...),
 		})
 	})
+	e.registerListRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)

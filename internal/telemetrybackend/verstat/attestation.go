@@ -1,9 +1,9 @@
-package telemetrybackend
+package verstat
 
 import "strings"
 
 // AttestationResult classifies a raw P-Attestation-Indicator value read off a
-// SIP header. Like ClassifyVerStat, this is a string read, not cryptographic
+// SIP header. Like Classify, this is a string read, not cryptographic
 // verification of a STIR/SHAKEN Identity header — see internal/shaken for that.
 type AttestationResult string
 

@@ -10,6 +10,8 @@ import {
   type TrunkFeatures,
 } from './api'
 import { QueryMessage, RefreshError } from './components'
+import { useCanEdit } from './account'
+import { AllowlistPanel, FeedsPanel } from './lists'
 import './features.css'
 
 const kinds = { number: 'Caller number', domain: 'SIP domain' } as const
@@ -35,6 +37,7 @@ export function FeaturesScreen({ selectedTrunk, onTrunkChange }: {
 
 function TelemetryFeaturesScreen() {
   const config = useQuery(backendConfigQuery)
+  const canEdit = useCanEdit()
   return <>
     <div className="page-heading">
       <div><h1>Features &amp; rules</h1><p>The checks call_telemetry_backend runs on every call, and their configured thresholds.</p></div>
@@ -45,7 +48,9 @@ function TelemetryFeaturesScreen() {
         <RefreshError error={config.error} />
         <QueryMessage loading={config.isPending} error={config.error} retry={() => void config.refetch()} />
       </section>}
-    <BlacklistImportPanel />
+    <FeedsPanel />
+    {canEdit ? <BlacklistImportPanel /> : null}
+    <AllowlistPanel />
   </>
 }
 
@@ -84,7 +89,11 @@ function parseImportFile(filename: string, text: string): { numbers: BlacklistIm
   }
   const numbers: BlacklistImportEntry[] = []
   const networks: BlacklistImportEntry[] = []
-  for (const [type, pattern, reason] of parseCSVRows(text).slice(1)) {
+  const [header = [], ...rows] = parseCSVRows(text)
+  // A feed preview's CSV has other columns, and importing it here would turn
+  // third-party listings into confirmed fraud.
+  if (header[0]?.replace(/^\uFEFF/, '').toLowerCase() !== 'type') throw new Error('unexpected header')
+  for (const [type, pattern, reason] of rows) {
     if (!pattern) continue
     const entry: BlacklistImportEntry = reason ? { pattern, reason } : { pattern }
     if (type?.toLowerCase() === 'network') networks.push(entry)
@@ -121,7 +130,7 @@ function BlacklistImportPanel() {
       }
       mutation.mutate({ numbers, networks })
     } catch {
-      setParseError('Could not read that file — check it is valid CSV or JSON.')
+      setParseError('Could not read that file. Check it is JSON, or CSV with the header type,pattern,reason.')
     }
   }
 
@@ -159,8 +168,8 @@ function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
     {
       name: 'Number & network blacklist', icon: ShieldCheck, status: 'Required',
       detail: data.blacklist_feed_network_count > 0
-        ? `${data.blacklist_feed_network_count} network(s) loaded from a public feed, plus confirmed entries added by hand.`
-        : 'Confirmed entries only (added by hand through the review endpoints) — no public feed configured.',
+        ? `${data.blacklist_feed_network_count} network(s) loaded from third-party sources, plus confirmed entries added by hand.`
+        : 'Confirmed entries only. No third-party source is imported.',
     },
     {
       name: 'STIR/SHAKEN verstat & attestation', icon: Fingerprint, status: 'Required',
@@ -222,6 +231,7 @@ function TrunkFeaturesScreen({ selectedTrunk, onTrunkChange }: {
   selectedTrunk?: string; onTrunkChange: (value: string) => void
 }) {
   const settings = useQuery(featuresQuery)
+  const roleCanEdit = useCanEdit()
   const trunks = settings.data?.trunks
   const trunk = trunks?.find(({ id }) => id === selectedTrunk) ?? trunks?.[0]
   return <>
@@ -239,7 +249,7 @@ function TrunkFeaturesScreen({ selectedTrunk, onTrunkChange }: {
       ? <>
         <RefreshError error={settings.error} />
         {trunk
-          ? <TrunkConfiguration key={trunk.id} trunk={trunk} canEdit={settings.data.can_edit} />
+          ? <TrunkConfiguration key={trunk.id} trunk={trunk} canEdit={settings.data.can_edit && roleCanEdit} />
           : <p className="panel table-empty" role="status">No trunks are configured for this tenant.</p>}
       </>
       : <section className="panel summary-placeholder">
@@ -289,7 +299,7 @@ function TrunkConfiguration({ trunk, canEdit }: { trunk: TrunkFeatures; canEdit:
           <Plus size={17} aria-hidden="true" /> Add rule
         </button> : null}
       </div>
-      {canEdit ? null : <p className="rule-access">Read-only access. The dashboard login needs the rule editor role to make changes.</p>}
+      {canEdit ? null : <p className="rule-access">Read-only access. Changes need an operator account and a database login with the rule editor role.</p>}
       {notice ? <p className="rule-notice" role="status">{notice}</p> : null}
       {rules.data ? <>
         <RefreshError error={rules.error} />

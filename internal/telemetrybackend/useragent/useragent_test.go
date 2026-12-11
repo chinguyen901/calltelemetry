@@ -1,9 +1,9 @@
-package telemetrybackend
+package useragent
 
 import "testing"
 
 func TestUserAgentMatcher(t *testing.T) {
-	matcher := NewUserAgentMatcher([]string{"my-custom-scanner"})
+	matcher := NewMatcher([]string{"my-custom-scanner"})
 	for _, test := range []struct {
 		name string
 		ua   string

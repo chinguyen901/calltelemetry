@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ func NewOverview(window Window) Overview {
 
 type Evaluation struct {
 	RequestID     string            `json:"request_id"`
+	Caller        string            `json:"caller,omitempty"`
+	Called        string            `json:"called,omitempty"`
 	Trunk         string            `json:"trunk"`
 	RecordedAt    time.Time         `json:"recorded_at"`
 	ObservedAt    time.Time         `json:"observed_at"`
@@ -101,15 +104,24 @@ type Status struct {
 }
 
 type Config struct {
-	Mode, Tenant          string
-	Source                Source
-	Rules                 RuleStore
-	Telemetry             *TelemetryStore
+	Mode, Tenant string
+	Source       Source
+	Rules        RuleStore
+	Telemetry    TelemetryLog
+	// Accounts enables sign-in; IngestToken then authenticates the backend
+	// that reports calls.
+	Accounts              AccountStore
+	IngestToken           string
 	Blacklist             BlacklistSource
 	BackendConfig         BackendConfigSource
 	CheckEvaluator        func(context.Context) string
 	CheckTelemetryBackend func(context.Context) (telemetry, cache string)
 	Logger                *slog.Logger
+	// AllowedHosts are Host header values accepted besides 127.0.0.1 and
+	// localhost, such as the internal address the dashboard is served on.
+	// The check stops DNS rebinding, so list only addresses and names this
+	// deployment controls.
+	AllowedHosts []string
 }
 
 func NewHandler(config Config) http.Handler {
@@ -117,7 +129,9 @@ func NewHandler(config Config) http.Handler {
 	config.registerRuleRoutes(mux)
 	config.registerTelemetryRoutes(mux)
 	config.registerBlacklistRoutes(mux)
+	config.registerListRoutes(mux)
 	config.registerBackendConfigRoutes(mux)
+	guarded := config.registerAccountRoutes(mux)
 	mux.HandleFunc("GET /api/dashboard/overview", func(w http.ResponseWriter, r *http.Request) {
 		window, ok := requestWindow(r)
 		if !ok {
@@ -165,13 +179,13 @@ func NewHandler(config Config) http.Handler {
 		if err != nil {
 			host = r.Host
 		}
-		if host != "127.0.0.1" && host != "localhost" {
+		if host != "127.0.0.1" && host != "localhost" && !slices.Contains(config.AllowedHosts, host) {
 			writeError(w, http.StatusForbidden, "The dashboard API requires a local host.")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		guarded.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -185,6 +199,8 @@ func requestWindow(r *http.Request) (Window, bool) {
 		duration, step = 24*time.Hour, time.Hour
 	case "7d":
 		duration, step = 7*24*time.Hour, 6*time.Hour
+	case "30d":
+		duration, step = 30*24*time.Hour, 24*time.Hour
 	default:
 		return Window{}, false
 	}

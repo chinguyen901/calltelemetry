@@ -1,16 +1,17 @@
 import { useState, type FormEvent } from 'react'
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from '@tanstack/react-router'
 import {
   AudioLines, ChevronDown, ChevronLeft, ChevronRight, Database, House, Layers,
-  Radio, Search, Server, ShieldCheck, SlidersHorizontal,
+  Radio, Search, Server, ShieldCheck, SlidersHorizontal, UserRound,
 } from 'lucide-react'
 import {
-  backendQuery, decisions, evaluationsQuery, overviewQuery, readRange, readSearch, type Action,
+  backendQuery, DashboardAPIError, decisions, evaluationsQuery, overviewQuery, readRange, readSearch, sessionQuery, type Action,
   type BackendStatus, type EvaluationSearch,
 } from './api'
+import { AccountScreen, RequireSession } from './account'
 import { ActivityChart, DecisionChart, Metrics } from './charts'
 import {
   EvaluationsTable, integer, QueryMessage, RangePicker, RefreshButton, RefreshError, utc,
@@ -24,10 +25,12 @@ const nav = [
   { to: '/features', label: 'Features & rules', icon: SlidersHorizontal },
   { to: '/telemetry', label: 'Telemetry', icon: Radio },
   { to: '/backend', label: 'Backend status', icon: Server },
+  { to: '/account', label: 'Account', icon: UserRound },
 ] as const
 
 function Shell() {
   const path = useRouterState({ select: (state) => state.location.pathname })
+  const { data: session } = useQuery(sessionQuery)
   const active = nav.find(({ to }) => to === path)
   const status = useQuery(backendQuery)
   const demo = status.data?.mode === 'demo'
@@ -45,7 +48,7 @@ function Shell() {
       </Link>
       <nav aria-label="Workspace" className="nav">
         <p className="nav-label">Workspace</p>
-        {nav.map(({ to, label, icon: Icon }) => <Link to={to} key={to} title={label} className="nav-link"
+        {nav.filter(({ to }) => to !== '/account' || session?.login_required).map(({ to, label, icon: Icon }) => <Link to={to} key={to} title={label} className="nav-link"
           activeOptions={{ exact: true, includeSearch: false }} activeProps={{ className: 'selected' }}>
           <Icon size={22} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span>
         </Link>)}
@@ -62,7 +65,6 @@ function Shell() {
         <Link to="/backend" className="api-status">
           <span className={`dot ${tone}`} />{info}
           {demo ? <span className="compact-source">Demo</span> : null}
-          {telemetry ? <span className="compact-source">Telemetry</span> : null}
           {telemetry ? <span className="compact-source">Telemetry</span> : null}
         </Link>
       </header>
@@ -112,6 +114,8 @@ function OverviewScreen() {
 
 function SearchField({ query, onSearch }: { query: string; onSearch: (value: string) => void }) {
   const [value, setValue] = useState(query)
+  const { data: status } = useQuery(backendQuery)
+  const fields = status?.mode === 'telemetry' ? 'Caller, called number, or source IP' : 'Trunk, request ID, or reason code'
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onSearch(value.trim())
@@ -119,8 +123,8 @@ function SearchField({ query, onSearch }: { query: string; onSearch: (value: str
   return <form className="search-form" role="search" onSubmit={submit}>
     <label className="search-field">
       <Search size={18} aria-hidden="true" />
-      <span className="sr-only">Search by trunk, request ID, or reason code</span>
-      <input type="search" value={value} maxLength={128} placeholder="Trunk, request ID, or reason code"
+      <span className="sr-only">Search: {fields}</span>
+      <input type="search" value={value} maxLength={128} placeholder={fields}
         onChange={(event) => setValue(event.target.value)} />
     </label>
     <button type="submit" className="button">Search</button>
@@ -227,7 +231,7 @@ function BackendScreen() {
 }
 
 const rootRoute = createRootRoute({
-  component: Shell,
+  component: () => <RequireSession><Shell /></RequireSession>,
   notFoundComponent: () => <div className="panel query-message">
     Page not found. <Link className="text-button" to="/" search={{ range: '24h' }}>Back to overview</Link>
   </div>,
@@ -264,8 +268,13 @@ const telemetryRoute = createRoute({
   path: '/telemetry',
   component: TelemetryScreen,
 })
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/account',
+  component: AccountScreen,
+})
 const router = createRouter({
-  routeTree: rootRoute.addChildren([overviewRoute, evaluationsRoute, featuresRoute, telemetryRoute, backendRoute]),
+  routeTree: rootRoute.addChildren([overviewRoute, evaluationsRoute, featuresRoute, telemetryRoute, backendRoute, accountRoute]),
   scrollRestoration: true,
 })
 
@@ -273,7 +282,15 @@ declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
 }
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // The session expired or was ended elsewhere: show the sign-in form.
+    onError: (error) => {
+      if (error instanceof DashboardAPIError && error.status === 401) {
+        void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey })
+      }
+    },
+  }),
   defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } },
 })
 

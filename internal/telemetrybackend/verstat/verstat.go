@@ -1,27 +1,27 @@
-package telemetrybackend
+package verstat
 
 import "strings"
 
-// VerStatResult classifies a raw verstat value read off a SIP header. This
+// Result classifies a raw verstat value read off a SIP header. This
 // is deliberately a string read, not a cryptographic STIR/SHAKEN
 // verification — see internal/shaken for the full verifier.
-type VerStatResult string
+type Result string
 
 const (
-	VerStatPassed       VerStatResult = "passed"
-	VerStatFailed       VerStatResult = "failed"
-	VerStatNoValidation VerStatResult = "no_validation"
-	VerStatMissing      VerStatResult = "missing"
+	Passed       Result = "passed"
+	Failed       Result = "failed"
+	NoValidation Result = "no_validation"
+	Missing      Result = "missing"
 )
 
-// ExtractVerStatParam pulls a `verstat=` parameter out of a raw header value
+// ExtractParam pulls a `verstat=` parameter out of a raw header value
 // such as `Caller <sip:...>;tag=1-1-1;verstat=TN-Validation-Passed`, the
 // shape some carriers attach it to the From or P-Asserted-Identity header in
 // rather than sending a dedicated header. Returns "" if the header carries
 // no verstat parameter at all, so callers can tell "not present" apart from
-// an empty value (ClassifyVerStat treats both as VerStatMissing, but a
+// an empty value (Classify treats both as Missing, but a
 // caller choosing between header sources needs the distinction).
-func ExtractVerStatParam(header string) string {
+func ExtractParam(header string) string {
 	idx := strings.Index(strings.ToLower(header), "verstat=")
 	if idx == -1 {
 		return ""
@@ -33,10 +33,10 @@ func ExtractVerStatParam(header string) string {
 	return strings.Trim(strings.TrimSpace(rest), `"`)
 }
 
-// ClassifyVerStat reads the verstat token out of a header value such as
+// Classify reads the verstat token out of a header value such as
 // "TN-Validation-Passed", ";verstat=TN-Validation-Failed", or a bare
 // "passed"/"failed"/"no-validation".
-func ClassifyVerStat(raw string) VerStatResult {
+func Classify(raw string) Result {
 	value := strings.ToLower(strings.TrimSpace(raw))
 	if idx := strings.Index(value, "verstat="); idx != -1 {
 		value = value[idx+len("verstat="):]
@@ -44,14 +44,14 @@ func ClassifyVerStat(raw string) VerStatResult {
 	value = strings.Trim(value, `"`)
 	switch {
 	case value == "":
-		return VerStatMissing
+		return Missing
 	case strings.Contains(value, "tn-validation-passed"), value == "passed":
-		return VerStatPassed
+		return Passed
 	case strings.Contains(value, "tn-validation-failed"), value == "failed":
-		return VerStatFailed
+		return Failed
 	case strings.Contains(value, "no-tn-validation"), strings.Contains(value, "no-validation"):
-		return VerStatNoValidation
+		return NoValidation
 	default:
-		return VerStatNoValidation
+		return NoValidation
 	}
 }

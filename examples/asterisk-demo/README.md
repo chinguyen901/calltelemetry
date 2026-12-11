@@ -127,11 +127,39 @@ sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p 5061 127.0.0.
 The same workflow applies to networks via `POST /v1/blacklist/networks` with
 `{"network": "203.0.113.0/24", "reason": "..."}`.
 
+## 7. PostgreSQL storage and third-party blacklists
+
+Without `SCREENING_DATABASE_URL`, the backend keeps its lists in `blacklist.json` and the
+dashboard's third-party sources are unavailable. With it, the lists live in PostgreSQL and
+**Features & rules** offers the sources in `internal/telemetrybackend/feeds.go`:
+
+1. **Download** fetches and validates a source in the background. Calls are not affected yet.
+2. The preview shows what would be added, removed and rejected. **CSV** downloads those exact rows
+   (`kind,value,source,points,expires_at`).
+3. **Import** replaces that source's previous contents in one transaction. Manually confirmed
+   entries are never touched.
+
+| Source | Points | Default result on its own | Entries expire after |
+| --- | --- | --- | --- |
+| blocklist.de SIP | 30 | `verify` | 48 hours |
+| Spamhaus DROP | 40 | `verify` | 7 days |
+| VoIPBL | 10 | `allow` | 7 days |
+
+A source set to update automatically keeps its old contents when a new download is less than half
+the current size. Expired contents stop matching, so a dead source cannot flag calls forever.
+Check each publisher's terms before commercial use; the dashboard marks the unconfirmed ones.
+
+On a VM, `setup-database.sh` sets all of this up (see [DEPLOY.md](DEPLOY.md)).
+
+The first start against an empty database copies `blacklist.json` over; after that the file is
+ignored.
+
 ## Notes
 
-- The dashboard's telemetry store is in-memory (see `internal/dashboard/telemetry.go`) and
-  resets when `dashboard-api` restarts — fine for this demo; durable storage would follow
-  the same Postgres-writer pattern as `internal/postgres/audit.go`.
+- Without `DASHBOARD_CONSOLE_DATABASE_URL`, `dashboard-api` has no sign-in and keeps the last 500
+  reports in memory. With it (and migration `006_dashboard_accounts.sql`), it requires accounts and
+  keeps call history in PostgreSQL for `-history-days` (90 by default). Both services then need the
+  same `DASHBOARD_INGEST_TOKEN` (32+ characters), or call reports are refused.
 - `call-telemetry-backend` must run in the same network namespace as `dashboard-api` (i.e.
   inside this same WSL distro) so its requests to `/api/dashboard/telemetry` carry
   `Host: 127.0.0.1:8090` and pass `dashboard-api`'s existing local-only check.

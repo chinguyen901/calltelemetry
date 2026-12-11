@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
-import { ChevronRight, X } from 'lucide-react'
-import { blacklistQuery, telemetryQuery, type BlacklistEntry, type TelemetryEvent } from './api'
+import { ChevronRight, Trash2, X } from 'lucide-react'
+import { useCanEdit } from './account'
+import { blacklistQuery, removeListed, telemetryQuery, type BlacklistEntry, type TelemetryEvent } from './api'
 import { QueryMessage, RefreshButton, RefreshError, utc } from './components'
 
 const knownDecisions = new Set(['allow', 'verify', 'warning'])
@@ -98,19 +99,33 @@ function TelemetryDialog({ row, onDismiss }: { row: TelemetryEvent; onDismiss: (
 }
 
 function BlacklistTable({ items, kind }: { items: BlacklistEntry[]; kind: 'number' | 'network' }) {
+  const queryClient = useQueryClient()
+  const canEdit = useCanEdit()
+  const remove = useMutation({
+    mutationFn: (value: string) => removeListed('blacklist', { kind, value }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: blacklistQuery.queryKey }),
+  })
   if (items.length === 0) return <p role="status" className="table-empty">No {kind}s confirmed yet.</p>
   return <div className="table-scroll" tabIndex={0} role="region" aria-label={`Blacklisted ${kind}s`}>
     <table>
       <thead><tr>
         <th scope="col">{kind === 'number' ? 'Number' : 'Network'}</th>
         <th scope="col">Reason</th><th scope="col">Added</th>
+        {canEdit ? <th scope="col"><span className="sr-only">Remove</span></th> : null}
       </tr></thead>
       <tbody>{items.map((entry) => <tr key={(entry.number ?? entry.network) + entry.added_at}>
         <td><code>{entry.number ?? entry.network}</code></td>
         <td>{entry.reason || '—'}</td>
         <td><time dateTime={entry.added_at}>{utc(entry.added_at)}</time></td>
+        {canEdit ? <td><button type="button" className="icon-button" disabled={remove.isPending}
+          aria-label={`Remove ${entry.number ?? entry.network}`}
+          onClick={() => {
+            const value = entry.number ?? entry.network ?? ''
+            if (window.confirm(`Remove ${value} from the blacklist?`)) remove.mutate(value)
+          }}><Trash2 size={17} aria-hidden="true" /></button></td> : null}
       </tr>)}</tbody>
     </table>
+    {remove.error ? <p className="rule-error" role="alert">{remove.error.message}</p> : null}
   </div>
 }
 
@@ -137,7 +152,7 @@ function BlacklistPanel() {
       <BlacklistTable items={latestFirst(result.data.networks)} kind="network" />
       {result.data.networks.length > blacklistDisplayLimit
         ? <p className="muted">Showing the {blacklistDisplayLimit} most recent of {result.data.networks.length}.</p> : null}
-      <p className="muted">Plus {result.data.feed_network_count} network(s) loaded from the public feed (not listed individually).</p>
+      <p className="muted">Plus {result.data.feed_network_count} network(s) loaded from third-party sources (not listed individually).</p>
     </> : <QueryMessage loading={result.isPending} error={result.error} retry={() => void result.refetch()} />}
   </section>
 }

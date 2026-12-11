@@ -1,10 +1,13 @@
 package dashboard
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestTelemetryStoreRecordRejectsMissingFields(t *testing.T) {
 	store := NewTelemetryStore(10)
-	if _, err := store.Record(TelemetryIngest{}); err != ErrTelemetryInvalid {
+	if _, err := store.Record(context.Background(), TelemetryIngest{}); err != ErrTelemetryInvalid {
 		t.Fatalf("Record of an empty ingest = %v, want ErrTelemetryInvalid", err)
 	}
 }
@@ -14,11 +17,14 @@ func TestTelemetryStoreListReturnsNewestFirstAndWraps(t *testing.T) {
 	for _, caller := range []string{"1001", "1002", "1003", "1004"} {
 		ingest := TelemetryIngest{Caller: caller, Called: "100"}
 		ingest.Analytics.AlertLvl = "low"
-		if _, err := store.Record(ingest); err != nil {
+		if _, err := store.Record(context.Background(), ingest); err != nil {
 			t.Fatalf("Record(%s): %v", caller, err)
 		}
 	}
-	got := store.List(10)
+	got, err := store.List(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 3 {
 		t.Fatalf("List returned %d events, want 3 (bounded by maxSize)", len(got))
 	}
@@ -35,11 +41,11 @@ func TestTelemetryStoreListLimit(t *testing.T) {
 	for _, caller := range []string{"1001", "1002", "1003"} {
 		ingest := TelemetryIngest{Caller: caller, Called: "100"}
 		ingest.Analytics.AlertLvl = "low"
-		if _, err := store.Record(ingest); err != nil {
+		if _, err := store.Record(context.Background(), ingest); err != nil {
 			t.Fatalf("Record(%s): %v", caller, err)
 		}
 	}
-	if got := store.List(2); len(got) != 2 {
+	if got, err := store.List(context.Background(), 2); err != nil || len(got) != 2 {
 		t.Fatalf("List(2) returned %d events, want 2", len(got))
 	}
 }

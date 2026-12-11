@@ -1,4 +1,4 @@
-package telemetrybackend
+package reporting
 
 import (
 	"encoding/json"
@@ -14,6 +14,7 @@ import (
 func TestDashboardClientSendsFullEventToDashboardAndTrimmedToReportURLs(t *testing.T) {
 	var mu sync.Mutex
 	received := map[string]map[string]any{}
+	authorization := map[string]string{}
 	record := func(name string) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var event map[string]any
@@ -21,6 +22,7 @@ func TestDashboardClientSendsFullEventToDashboardAndTrimmedToReportURLs(t *testi
 			_ = json.Unmarshal(body, &event)
 			mu.Lock()
 			received[name] = event
+			authorization[name] = r.Header.Get("Authorization")
 			mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -32,11 +34,11 @@ func TestDashboardClientSendsFullEventToDashboardAndTrimmedToReportURLs(t *testi
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	// An empty URL in either list must be silently skipped, not attempted.
-	client := NewDashboardClient([]string{dashboard.URL, ""}, []string{"", scamguard.URL}, logger)
-	full := DashboardEvent{Caller: "9001", Called: "100", Analytics: DashboardAnalytics{
+	client := NewClient([]string{dashboard.URL, ""}, []string{"", scamguard.URL}, "secret", logger)
+	full := Event{Caller: "9001", Called: "100", Analytics: Analytics{
 		AlertLvl: "allow", Details: map[string]any{"call_id": "c1", "raw": map[string]any{"sip_headers": map[string]any{}}},
 	}}
-	trimmed := DashboardEvent{Caller: "9001", Called: "100", Analytics: DashboardAnalytics{
+	trimmed := Event{Caller: "9001", Called: "100", Analytics: Analytics{
 		AlertLvl: "allow", Details: map[string]any{"call_id": "c1"},
 	}}
 	client.Submit(full, trimmed)
@@ -57,6 +59,9 @@ func TestDashboardClientSendsFullEventToDashboardAndTrimmedToReportURLs(t *testi
 	if len(received) != 2 {
 		t.Fatalf("got %d destinations notified, want 2: %+v", len(received), received)
 	}
+	if authorization["dashboard"] != "Bearer secret" || authorization["scamguard"] != "" {
+		t.Fatalf("authorization = %v, want the token sent to the dashboard only", authorization)
+	}
 	dashboardDetails := received["dashboard"]["analytics"].(map[string]any)["details"].(map[string]any)
 	if _, hasRaw := dashboardDetails["raw"]; !hasRaw {
 		t.Fatal("dashboard destination should receive the full event, including raw")
@@ -69,8 +74,8 @@ func TestDashboardClientSendsFullEventToDashboardAndTrimmedToReportURLs(t *testi
 
 func TestDashboardClientSubmitIsNoOpWithNoURLs(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	client := NewDashboardClient(nil, nil, logger)
-	client.Submit(DashboardEvent{Caller: "9001", Called: "100"}, DashboardEvent{Caller: "9001", Called: "100"})
+	client := NewClient(nil, nil, "", logger)
+	client.Submit(Event{Caller: "9001", Called: "100"}, Event{Caller: "9001", Called: "100"})
 	// Nothing to assert beyond "this doesn't panic or hang" — Submit returns
 	// immediately when no destination is configured (see dashboard.go).
 }

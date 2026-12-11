@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -25,26 +29,98 @@ import (
 func main() {
 	demo := flag.Bool("demo", false, "serve synthetic admission records")
 	port := flag.Uint("port", 8090, "local HTTP port")
+	bind := flag.String("bind", envOr("DASHBOARD_BIND", "127.0.0.1"),
+		"IP address to listen on (env DASHBOARD_BIND), such as the VM's internal network address; the dashboard has no TLS, so never a public one")
+	allowHosts := flag.String("allow-host", os.Getenv("DASHBOARD_ALLOW_HOST"),
+		"comma-separated host names or addresses accepted in the browser's address bar besides 127.0.0.1 and localhost (env DASHBOARD_ALLOW_HOST), usually the -bind address")
 	static := flag.String("static", "", "directory of the dashboard's built static files (pnpm build output); omit to require a separate frontend dev server")
 	telemetryBackendURL := flag.String("telemetry-backend-url", "",
 		"base URL of a cmd/call-telemetry-backend instance (e.g. http://127.0.0.1:9070), to proxy its blacklist for viewing; omit to disable")
+	historyDays := flag.Uint("history-days", 90, "days to keep call history in PostgreSQL")
+	setAdmin := flag.String("set-admin", "",
+		"create this admin account, or reset its password, role and disabled state; reads the password from standard input, then exits")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(*demo, *port, *static, *telemetryBackendURL, logger); err != nil {
+	if *setAdmin != "" {
+		if err := resetAdmin(*setAdmin); err != nil {
+			fmt.Fprintln(os.Stderr, "set admin:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(*demo, *bind, *port, splitHosts(*allowHosts), *static, *telemetryBackendURL, *historyDays, logger); err != nil {
 		logger.Error("dashboard API stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(demo bool, port uint, staticDir, telemetryBackendURL string, logger *slog.Logger) error {
+func envOr(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func splitHosts(list string) []string {
+	var hosts []string
+	for host := range strings.SplitSeq(list, ",") {
+		if host = strings.TrimSpace(host); host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+// openConsole connects to the database holding accounts and call history. The
+// tenant defaults to call-telemetry-backend's own default.
+func openConsole(ctx context.Context, databaseURL string) (*postgres.Store, *postgres.Console, string, error) {
+	tenant := strings.TrimSpace(os.Getenv("DASHBOARD_TENANT"))
+	if tenant == "" {
+		tenant = "asterisk"
+	}
+	store, err := postgres.Open(ctx, databaseURL)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	console, err := store.Console(setup, tenant)
+	if err != nil {
+		store.Close()
+		return nil, nil, "", err
+	}
+	return store, console, tenant, nil
+}
+
+func resetAdmin(username string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	password, err := bufio.NewReader(io.LimitReader(os.Stdin, 4096)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	store, console, _, err := openConsole(ctx, os.Getenv("DASHBOARD_CONSOLE_DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return dashboard.SetAdmin(ctx, console, username, strings.TrimRight(password, "\r\n"))
+}
+
+func run(demo bool, bind string, port uint, allowedHosts []string, staticDir, telemetryBackendURL string, historyDays uint, logger *slog.Logger) error {
 	if port == 0 || port > 65535 {
 		return errors.New("port must be between 1 and 65535")
+	}
+	if _, err := netip.ParseAddr(bind); err != nil {
+		return errors.New("bind must be an IP address")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	config := dashboard.Config{Mode: "demo", Tenant: "demo", Logger: logger, Telemetry: dashboard.NewTelemetryStore(500)}
+	config := dashboard.Config{Mode: "demo", Tenant: "demo", Logger: logger, AllowedHosts: allowedHosts}
+	memory := dashboard.NewTelemetryStore(500)
+	config.Telemetry = memory
 	if telemetryBackendURL != "" {
 		config.Blacklist = dashboard.NewHTTPBlacklistSource(telemetryBackendURL)
 	}
@@ -77,8 +153,30 @@ func run(demo bool, port uint, staticDir, telemetryBackendURL string, logger *sl
 		// captured calls, not a synthetic sample.
 		config.Mode = "telemetry"
 		config.BackendConfig = dashboard.NewHTTPBackendConfigSource(telemetryBackendURL + "/v1/config")
-		config.Source = dashboard.NewTelemetrySource(config.Telemetry)
+		config.Source = dashboard.NewTelemetrySource(memory)
 		config.CheckTelemetryBackend = telemetryBackendHealthProbe(telemetryBackendURL)
+	}
+	if databaseURL := os.Getenv("DASHBOARD_CONSOLE_DATABASE_URL"); databaseURL == "" {
+		logger.Warn("sign-in is off: anyone who can reach this dashboard can change its settings; set DASHBOARD_CONSOLE_DATABASE_URL to require accounts")
+	} else {
+		store, console, tenant, err := openConsole(ctx, databaseURL)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		config.Accounts = console
+		config.IngestToken = os.Getenv("DASHBOARD_INGEST_TOKEN")
+		if config.Mode == "telemetry" {
+			if len(config.IngestToken) < 32 {
+				return errors.New("DASHBOARD_INGEST_TOKEN must be set to at least 32 characters when sign-in is on")
+			}
+			if historyDays == 0 {
+				return errors.New("history-days must be at least 1")
+			}
+			history := store.CallHistory(tenant)
+			history.StartCleanup(ctx, time.Duration(historyDays)*24*time.Hour, logger)
+			config.Telemetry, config.Source = history, history
+		}
 	}
 
 	handler := dashboard.NewHandler(config)
@@ -86,7 +184,7 @@ func run(demo bool, port uint, staticDir, telemetryBackendURL string, logger *sl
 		handler = withStaticDashboard(handler, staticDir)
 	}
 
-	address := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(port), 10))
+	address := net.JoinHostPort(bind, strconv.FormatUint(uint64(port), 10))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err

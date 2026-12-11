@@ -1,4 +1,4 @@
-package telemetrybackend
+package ratelimit
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 // InstanceGuard flags a device (identified by its SIP +sip.instance value)
 // that places calls using many distinct claimed caller numbers within a
 // sliding window — one box, many spoofed caller IDs. It reuses the exact
-// same ratelimit.lua script as RateLimiter: that script counts distinct ZSET
+// same ratelimit.lua script as Limiter: that script counts distinct ZSET
 // members seen in the window, and calling it with member = caller number
-// (instead of RateLimiter's member = call_id) turns "count of calls" into
+// (instead of Limiter's member = call_id) turns "count of calls" into
 // "count of distinct caller numbers" for free.
 type InstanceGuard struct {
 	Client              *redis.Client
