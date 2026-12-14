@@ -18,6 +18,19 @@ trust levels rather than one "caller" field.
 Go 1.27.4+ is required. This workspace may use a project-local Go at `.\.tools\go\bin\go.exe` instead of
 a PATH `go` — check for that path first on Windows.
 
+Full test suite (see [docs/testing.md](docs/testing.md) for what each test checks):
+
+```powershell
+.\scripts	est.ps1              # gofmt, vet, unit tests + coverage (DB/Redis tests skip)
+.\scripts	est.ps1 integration  # every Go test, -race, throwaway PostgreSQL+Redis (compose.test.yaml) via WSL Docker; fails on any skip
+.\scripts	est.ps1 e2e          # dashboard build + Playwright smoke tests
+.\scripts	est.ps1 all          # all three; Linux/CI: bash scripts/test.sh [unit|integration|e2e|all]
+bash scripts/perf.sh            # k6 load test of the backend call path; record results in docs/perf/
+```
+
+On this machine Docker lives in WSL and neither Windows nor WSL can reach Docker-published loopback
+ports, so integration tests run `go test` inside a container on the compose network.
+
 ```powershell
 go build ./...                                  # build everything
 go test ./...                                    # run all Go tests
@@ -69,7 +82,10 @@ go run ./cmd/sipp-lab -scenario all -capture-only
 Every new feature and every architecture change gets a Markdown file under [docs/](docs/README.md), written
 in the same commit as the code: `docs/features/NNNN-name.md` or `docs/architecture/NNNN-name.md`, using the
 templates in `docs/README.md`, and listed in its index. When a feature is extended later, update its file's
-**Lịch sử** section instead of adding a new one. One feature is one commit.
+**Lịch sử** section instead of adding a new one. One feature is one commit. Each feature also adds an entry
+to [CHANGELOG.md](CHANGELOG.md), a row per new test in [docs/testing.md](docs/testing.md), Playwright tests
+in `dashboard/e2e/` if it has UI, and a k6 run recorded in [docs/perf/](docs/perf/README.md) if it is on
+the call path.
 
 ## Architecture
 

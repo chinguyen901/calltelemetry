@@ -1,3 +1,5 @@
 /examples/invite.sip text eol=crlf
 # Shell scripts run inside Linux containers and VMs, so keep LF on Windows checkouts.
 *.sh text eol=lf
+# gofmt expects LF; keep Go sources LF on Windows so formatting checks match CI.
+*.go text eol=lf

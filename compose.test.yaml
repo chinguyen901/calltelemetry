@@ -1,0 +1,98 @@
+# Throwaway PostgreSQL and Redis for the integration tests only (scripts/test.*).
+# Nothing is persisted: both run on tmpfs and are removed with `down -v`.
+# PostgreSQL trusts every connection because the tests log in as roles they
+# create without passwords; never reuse this file for a real deployment.
+name: call-telemetry-test
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:${TEST_POSTGRES_PORT:-55432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./scripts/test-databases.sql:/docker-entrypoint-initdb.d/test-databases.sql:ro
+    healthcheck:
+      # TCP only: the init-time server listens on the socket, so this waits for the real start.
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "ct_console_test", "-c", "select 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${TEST_REDIS_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs `go test` next to the databases, so nothing depends on host port
+  # forwarding (which does not work from Windows into WSL Docker). The module
+  # cache is the host's own, so a run needs no network once `go mod download`
+  # has run on the host; the build cache persists in a volume between runs.
+  go-test:
+    image: golang:1.27.4-bookworm
+    profiles: ["runner"]
+    working_dir: /src
+    environment:
+      CALLTELEMETRY_ADMIN_TEST_DATABASE_URL: postgres://postgres@postgres:5432/ct_admin_test
+      CALLTELEMETRY_SCREENING_TEST_DATABASE_URL: postgres://postgres@postgres:5432/ct_screening_test
+      CALLTELEMETRY_CONSOLE_TEST_DATABASE_URL: postgres://postgres@postgres:5432/ct_console_test
+      CALLTELEMETRY_TEST_REDIS_URL: redis://redis:6379/0
+      GOFLAGS: -mod=readonly
+    volumes:
+      - .:/src
+      - ${GOMODCACHE_HOST:-gomod}:/go/pkg/mod
+      - gobuild:/root/.cache/go-build
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+
+# Performance run (scripts/perf.sh): the real backend against this Redis, and
+# k6 driving perf/k6/call-path.js at it over the compose network.
+  backend:
+    image: golang:1.27.4-bookworm
+    profiles: ["perf"]
+    working_dir: /src
+    command: ["go", "run", "./cmd/call-telemetry-backend", "-config", "perf/backend.perf.json"]
+    environment:
+      GOFLAGS: -mod=readonly
+    volumes:
+      - .:/src
+      - ${GOMODCACHE_HOST:-gomod}:/go/pkg/mod
+      - gobuild:/root/.cache/go-build
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9070/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["perf"]
+    working_dir: /scripts
+    environment:
+      BASE_URL: http://backend:9070
+    volumes:
+      - ./perf/k6:/scripts:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  gomod:
+  gobuild:

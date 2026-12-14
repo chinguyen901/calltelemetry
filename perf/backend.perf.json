@@ -1,0 +1,17 @@
+{
+  "listen_address": "0.0.0.0:9070",
+  "redis_address": "redis:6379",
+  "dashboard_url": "http://127.0.0.1:9/perf-reports-are-dropped",
+  "additional_report_urls": [],
+  "default_country_code": "84",
+  "blacklist": {
+    "file": "/tmp/perf-blacklist.json",
+    "public_feed_url": "",
+    "refresh_seconds": 3600
+  },
+  "rate_limit": { "window_seconds": 60, "caller_limit": 10, "ip_limit": 30 },
+  "instance_fraud": { "window_seconds": 60, "distinct_caller_limit": 3 },
+  "scoring": { "verify_at": 30, "warning_at": 70 },
+  "duration": { "min_seconds": 1.5, "max_seconds": 0 },
+  "user_agent": { "patterns": [] }
+}
