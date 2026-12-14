@@ -106,12 +106,19 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
   },
   "rate_limit": { "window_seconds": 60, "caller_limit": 10, "ip_limit": 30 },
   "duration": { "min_seconds": 1.5, "max_seconds": 0 },
-  "user_agent": { "patterns": [] }
+  "user_agent": { "patterns": [] },
+  "via": { "max_hops": 5 },
+  "checks": { "budget_ms": 300, "timeout_ms": 150, "timeouts_ms": {} }
 }
 ```
 
 - `rate_limit`/`duration`: ngưỡng demo rất thấp để test nhanh — **chỉnh lại theo traffic thật**
   trước khi dùng nghiêm túc (vd `caller_limit`/`ip_limit` cao hơn, `min_seconds` tuỳ loại hình gọi).
+- `checks`: các check đầu cuộc gọi chạy **song song**. Mỗi check có tối đa `timeout_ms` ms
+  (chỉnh riêng từng check bằng `timeouts_ms`, vd `{"call_rate": 250}`). Cả lượt check không quá
+  `budget_ms` ms (tối đa 1500, vì AGI chỉ chờ backend 2 giây). Check hết giờ được ghi là `timeout`,
+  có finding `CHECK_INCOMPLETE` 0 điểm, còn quyết định vẫn dựa trên các check khác.
+- `via.max_hops`: số hop Via tối đa trước khi báo `VIA_TOO_MANY_HOPS` (1–20).
 - `default_country_code`: mã quốc gia để chuẩn hoá số, nên `0987654321`, `84987654321` và
   `+84 987 654 321` được coi là một số. Số máy lẻ (vd `1099`) giữ nguyên.
 - `blacklist.file`: chỉ dùng khi **không** bật PostgreSQL (xem mục bên dưới); tương đối, map vào `/opt/call-telemetry/config/blacklist.json` — tự tạo khi

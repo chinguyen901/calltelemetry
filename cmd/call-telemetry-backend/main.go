@@ -24,6 +24,7 @@ import (
 	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"calltelemetry/internal/telemetrybackend/reporting"
 	"calltelemetry/internal/telemetrybackend/useragent"
+	"calltelemetry/internal/telemetrybackend/via"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -81,6 +82,8 @@ func run(path string, logger *slog.Logger) error {
 		dashboard, logger,
 	)
 	engine.Feeds = feedManager
+	engine.Via = via.Policy{MaxHops: config.Via.MaxHops}
+	engine.Timeouts = config.Timeouts()
 
 	listener, err := net.Listen("tcp", config.ListenAddress)
 	if err != nil {
@@ -156,10 +159,5 @@ func openRedis(address string) (*redis.Client, error) {
 	if address == "" {
 		return nil, nil
 	}
-	options := &redis.Options{
-		Addr: address, DialTimeout: 200 * time.Millisecond,
-		ReadTimeout: 200 * time.Millisecond, WriteTimeout: 200 * time.Millisecond,
-		PoolSize: 16,
-	}
-	return redis.NewClient(options), nil
+	return ratelimit.NewClient(address), nil
 }

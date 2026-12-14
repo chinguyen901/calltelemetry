@@ -39,11 +39,12 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
         "checks": {
           "number_blacklist": "clear", "ip_blacklist": "clear", "verstat": "passed",
           "user_agent": "clear", "attestation": "missing", "call_rate": "clear",
-          "device_instance": "not_applicable"
+          "device_instance": "not_applicable", "via": "clear"
         },
         "findings": null,
         "reputation_score": 0,
-        "decision": "allow"
+        "decision": "allow",
+        "evaluation_ms": 1
       }
     }
   }
@@ -123,8 +124,18 @@ their point weight toward `reputation_score`:
 | `ABNORMAL_DURATION` | 10 | call shorter (or longer) than the configured bounds — **only ever appears in the "end" report**, since duration isn't known until hangup |
 | `ATTESTATION_GATEWAY` | 15 | `checks.attestation = gateway` |
 | `INSTANCE_MULTIPLE_CALLERS` | 25 | one device (`sip_instance`) used too many distinct caller numbers in the window |
+| `VIA_MALFORMED` | 10 | a Via hop is not `SIP/2.0/<transport> <host>[:port]` or has no `branch` |
+| `VIA_TOO_MANY_HOPS` | 10 | more Via hops than `via.max_hops` (default 5) |
+| `VIA_SOURCE_MISMATCH` | 10 | the newest Via names a public IP other than the packet's source (private/loopback/hostnames are skipped: NAT) |
+| `VIA_HOP_BLACKLIST_MATCH` | 20 | an older Via hop's IP is on the blacklist; `detail` is `ip (source)` |
+| `CHECK_INCOMPLETE` | 0 | a check timed out or failed (`detail` is e.g. `call_rate timeout`); shown, never scored |
 
 A single call can carry multiple findings at once (points sum, capped at 100).
+
+Every check in `analysis.checks` runs at the same time, each under its own timeout
+(`checks.timeout_ms`, default 150, or `checks.timeouts_ms.<check>`), and the decision is made within
+`checks.budget_ms` (default 300). A check that ran out of time reports `timeout`; one that crashed
+reports `failed`. `analysis.evaluation_ms` is how long the checks took together.
 
 ### `analysis.reputation_score` / `analysis.decision`
 

@@ -346,6 +346,8 @@ export type BackendConfig = {
   duration: { min_seconds: number; max_seconds: number }
   user_agent_pattern_count: number
   blacklist_feed_network_count: number
+  via?: { max_hops: number }
+  checks?: { budget_ms: number; timeout_ms: number; names: string[]; timeouts_ms?: Record<string, number> }
 }
 
 export const backendConfigQuery = queryOptions({

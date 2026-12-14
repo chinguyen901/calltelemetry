@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"calltelemetry/internal/telemetrybackend/lists"
 )
@@ -32,6 +34,19 @@ type instanceFraudSettings struct {
 type scoringSettings struct {
 	VerifyAt  int `json:"verify_at"`
 	WarningAt int `json:"warning_at"`
+}
+
+// checkSettings bounds the start-of-call checks, in milliseconds. The AGI
+// bridge waits at most 2 s for the backend, so the budget stays well below.
+type checkSettings struct {
+	BudgetMS  int `json:"budget_ms"`
+	TimeoutMS int `json:"timeout_ms"`
+	// TimeoutsMS overrides TimeoutMS for single checks, by check name.
+	TimeoutsMS map[string]int `json:"timeouts_ms"`
+}
+
+type viaSettings struct {
+	MaxHops int `json:"max_hops"`
 }
 
 type durationSettings struct {
@@ -64,6 +79,56 @@ type Config struct {
 	Scoring              scoringSettings       `json:"scoring"`
 	Duration             durationSettings      `json:"duration"`
 	UserAgent            userAgentSettings     `json:"user_agent"`
+	Checks               checkSettings         `json:"checks"`
+	Via                  viaSettings           `json:"via"`
+}
+
+const maxCheckBudget = 1500 * time.Millisecond
+
+// Timeouts converts the checks section into the engine's Timeouts.
+func (c Config) Timeouts() Timeouts {
+	timeouts := Timeouts{
+		Budget:  time.Duration(c.Checks.BudgetMS) * time.Millisecond,
+		Default: time.Duration(c.Checks.TimeoutMS) * time.Millisecond,
+	}
+	for name, ms := range c.Checks.TimeoutsMS {
+		if timeouts.PerCheck == nil {
+			timeouts.PerCheck = map[string]time.Duration{}
+		}
+		timeouts.PerCheck[name] = time.Duration(ms) * time.Millisecond
+	}
+	return timeouts
+}
+
+func (c *Config) validateChecks() error {
+	if c.Checks.BudgetMS == 0 {
+		c.Checks.BudgetMS = int(DefaultTimeouts.Budget / time.Millisecond)
+	}
+	if c.Checks.TimeoutMS == 0 {
+		c.Checks.TimeoutMS = min(int(DefaultTimeouts.Default/time.Millisecond), c.Checks.BudgetMS)
+	}
+	budget := time.Duration(c.Checks.BudgetMS) * time.Millisecond
+	if budget < 10*time.Millisecond || budget > maxCheckBudget {
+		return fmt.Errorf("checks.budget_ms must be between 10 and %d", maxCheckBudget.Milliseconds())
+	}
+	if c.Checks.TimeoutMS < 1 || c.Checks.TimeoutMS > c.Checks.BudgetMS {
+		return errors.New("checks.timeout_ms must be between 1 and checks.budget_ms")
+	}
+	for name, ms := range c.Checks.TimeoutsMS {
+		if !slices.Contains(CheckNames, name) {
+			return fmt.Errorf("checks.timeouts_ms: unknown check %q", name)
+		}
+		if ms < 1 || ms > c.Checks.BudgetMS {
+			return fmt.Errorf("checks.timeouts_ms.%s must be between 1 and checks.budget_ms", name)
+		}
+	}
+	if c.Via.MaxHops == 0 {
+		c.Via.MaxHops = DefaultMaxViaHops
+	}
+	if c.Via.MaxHops < 1 || c.Via.MaxHops > 20 {
+		return errors.New("via.max_hops must be between 1 and 20")
+	}
+	return nil
 }
 
 // LoadConfig reads and validates the backend configuration at path,
@@ -135,6 +200,9 @@ func LoadConfig(path string) (Config, error) {
 	if config.Blacklist.RefreshSeconds <= 0 {
 		config.Blacklist.RefreshSeconds = 3600
 	}
+	if err := config.validateChecks(); err != nil {
+		return config, err
+	}
 	return config, nil
 }
 
@@ -162,6 +230,15 @@ type ConfigSummary struct {
 	} `json:"duration"`
 	UserAgentPatternCount     int `json:"user_agent_pattern_count"`
 	BlacklistFeedNetworkCount int `json:"blacklist_feed_network_count"`
+	Via                       struct {
+		MaxHops int `json:"max_hops"`
+	} `json:"via"`
+	Checks struct {
+		BudgetMS   int            `json:"budget_ms"`
+		TimeoutMS  int            `json:"timeout_ms"`
+		Names      []string       `json:"names"`
+		TimeoutsMS map[string]int `json:"timeouts_ms,omitempty"`
+	} `json:"checks"`
 }
 
 func resolvePath(dir, path string) string {

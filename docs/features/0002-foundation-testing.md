@@ -1,7 +1,7 @@
 # 0002. F0 — Nền tảng: test, CI, changelog, đo hiệu năng
 
 - **Trạng thái:** Hoàn tất
-- **Commit:** <hash, điền khi commit>
+- **Commit:** 08b6974
 - **Ngày:** 2026-12-14
 
 ## Mục tiêu

@@ -41,14 +41,14 @@ Chạy test tích hợp bằng database của mình thay vì compose: đặt cá
 - `CALLTELEMETRY_CONSOLE_TEST_DATABASE_URL`
 - `CALLTELEMETRY_TEST_REDIS_URL`
 
-## Kết quả lần chạy đầy đủ gần nhất (2026-12-14)
+## Kết quả lần chạy đầy đủ gần nhất (2026-12-14, F1)
 
 | Tầng | Kết quả |
 | --- | --- |
-| Unit | 25 package pass; coverage toàn dự án 45,3% (tính cả `cmd/*` chưa có test) |
-| Integration (`-race`) | 25 package pass, **192 test và subtest pass, 0 skip** |
+| Unit | 25 package pass; coverage toàn dự án 47,0% (tính cả `cmd/*` chưa có test) |
+| Integration (`-race`) | 25 package pass, **220 test và subtest pass, 0 skip** |
 | E2E | 4/4 pass trên Chromium |
-| Hiệu năng | p95 `POST /v1/events/start` = 1,13 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-14-call-path-baseline.md)) |
+| Hiệu năng | p95 `POST /v1/events/start` = 1,14 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-14-f1-concurrent-checks.md)) |
 
 ## Mục đích từng test
 
@@ -116,6 +116,17 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 
 | Test | Loại | Kiểm tra gì |
 | --- | --- | --- |
+| `TestStartChecksTimeOutWithoutDelayingDecision` | U | F1: Redis giả nhận kết nối mà không trả lời. 2 check Redis bị cắt ở timeout riêng (40 ms), các check khác vẫn chạy, có `CHECK_INCOMPLETE` 0 điểm, quyết định vẫn ra (`warning` từ blacklist) trong ~50 ms. Dùng đúng cấu hình Redis client của production. |
+| `TestStartChecksPerCheckTimeoutOverride` | U | `timeouts_ms` cho một check dài hơn mức mặc định được áp dụng. |
+| `TestStartChecksReportEveryCheck` | U | Cả 8 check đều có trạng thái trong `checks`. |
+| `TestViaCheckInEngine` | U | Check Via trong engine: không có Via, hop mới nhất là IP public khác, hop cũ trong blacklist, hop sai cú pháp. |
+| `TestRunKeepsCheckOrder` / `TestRunIsConcurrent` | U | Runner: kết quả theo đúng thứ tự check; 3 check 50 ms xong trong ~50 ms (thật sự song song). |
+| `TestRunPerCheckTimeout` | U | Check vượt timeout riêng bị ghi `timeout` (kể cả khi nó tự trả kết quả sau khi bị huỷ), không giữ các check khác. |
+| `TestRunBudgetAbandonsUncooperativeCheck` | U | Check bỏ qua context bị bỏ lại khi hết ngân sách chung; quyết định không trễ hơn ngân sách. |
+| `TestRunRecoversPanic` | U | Check panic → `failed`, không sập backend. |
+| `TestParse` / `TestSplitSeparatesCommaJoinedHops` / `TestHopAddress` | U | Đọc một hop Via (transport, host, port, branch, received, IPv6 trong ngoặc vuông); tách nhiều hop trên một dòng. |
+| `TestAnalyze` | U | 11 trường hợp check Via, gồm cả dạng Asterisk chuyển sang (PJSIP gắn `received=` vào hop mới nhất, nên chỉ so sent-by), NAT, hostname, quá số hop. |
+| `TestLoadConfigChecksAndVia` | U | Mặc định của `checks`/`via`; từ chối ngân sách > 1500 ms hoặc < 10 ms, timeout lớn hơn ngân sách, tên check lạ, `max_hops` ngoài 1–20. |
 | `TestEngineHandleStartFlagsBlacklistedNumberAsWarning` | U | Số trong blacklist xác nhận → `warning`. |
 | `TestEngineHandleStartClearCallIsAllow` | U | Cuộc gọi sạch → `allow`. |
 | `TestEngineHandleStartFlagsSuspiciousUserAgent` | U | User-Agent của công cụ dò quét bị cộng điểm. |

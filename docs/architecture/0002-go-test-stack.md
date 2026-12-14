@@ -1,7 +1,7 @@
 # 0002. Giữ Go và chọn bộ công cụ test tương ứng
 
 - **Trạng thái:** Hoàn tất
-- **Commit:** <hash, điền khi commit>
+- **Commit:** 08b6974
 - **Ngày:** 2026-12-14
 
 ## Bối cảnh

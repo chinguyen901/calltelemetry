@@ -150,7 +150,9 @@ type Verdict struct {
 	Findings          []Finding         `json:"findings"`
 	Checks            map[string]string `json:"checks"`
 	DurationS         *float64          `json:"duration_seconds,omitempty"`
-	CheckedAt         time.Time         `json:"checked_at"`
+	// EvaluationMS is how long the start-of-call checks took together.
+	EvaluationMS int64     `json:"evaluation_ms"`
+	CheckedAt    time.Time `json:"checked_at"`
 }
 
 // points weighs each finding's contribution to a call's reputation score,
@@ -167,6 +169,14 @@ var points = map[string]int{
 	"ABNORMAL_DURATION":         10,
 	"ATTESTATION_GATEWAY":       15,
 	"INSTANCE_MULTIPLE_CALLERS": 25,
+	// Via headers are written by upstream proxies, so they weigh less than
+	// evidence about the packet's own source.
+	"VIA_MALFORMED":           10,
+	"VIA_TOO_MANY_HOPS":       10,
+	"VIA_SOURCE_MISMATCH":     10,
+	"VIA_HOP_BLACKLIST_MATCH": 20,
+	// CHECK_INCOMPLETE (a check timed out or failed) is deliberately absent:
+	// it is shown on the dashboard but scores 0.
 }
 
 // score sums the points of every current finding, capped at 100.
@@ -204,6 +214,7 @@ func analysisDetails(v Verdict) map[string]any {
 		"findings":         v.Findings,
 		"reputation_score": v.Score,
 		"decision":         v.Decision,
+		"evaluation_ms":    v.EvaluationMS,
 	}
 }
 

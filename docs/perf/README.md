@@ -51,3 +51,4 @@ RATE=300 DURATION=2m bash scripts/perf.sh
 | Ngày | Lần đo | p95 start |
 | --- | --- | --- |
 | 2026-12-14 | [Baseline đường cuộc gọi](2026-12-14-call-path-baseline.md) | 1,13 ms |
+| 2026-12-14 | [F1: check chạy song song](2026-12-14-f1-concurrent-checks.md) | 1,14 ms |

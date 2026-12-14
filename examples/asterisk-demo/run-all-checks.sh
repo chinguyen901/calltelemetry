@@ -33,8 +33,11 @@ sipp -sf invite-attestation.xml -inf scenarios/attestation-gateway.csv -i 127.0.
 echo "### 7) Device instance fraud: 4 calls, same +sip.instance, 4 distinct callers, limit=3 -> expect the 4th flagged INSTANCE_MULTIPLE_CALLERS ###"
 sipp -sf invite-attestation.xml -inf scenarios/instance-fraud.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 4 -r 5 -l 4
 
-echo "### 8) Synthetic 2-hop Via chain -> expect via_count: 2 in the normalized/raw details (no finding of its own) ###"
+echo "### 8) Synthetic 2-hop Via chain, newest hop = the real sender -> expect via_count: 2; via: clear (or VIA_HOP_BLACKLIST_MATCH if 203.0.113.0/24 is blacklisted) ###"
 sipp -sf invite-multihop-demo.xml -inf scenarios/multihop-demo.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
+
+echo "### 8b) Spoofed Via: newest hop claims 198.51.100.77, 6 hops (limit 5) -> expect VIA_SOURCE_MISMATCH + VIA_TOO_MANY_HOPS (20 points, allow); + VIA_HOP_BLACKLIST_MATCH (40, verify) if 198.51.100.0/24 is blacklisted ###"
+sipp -sf invite-via-spoofed.xml -inf scenarios/via-spoofed.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1
 
 echo "### 9a) Number blacklist, pass 1 (1099 not yet listed) -> expect allow ###"
 sipp -sf invite.xml -inf scenarios/blacklisted.csv -i 127.0.0.1 -p "$(next_port)" 127.0.0.1:5060 -m 1

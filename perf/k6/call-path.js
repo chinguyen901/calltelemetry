@@ -53,7 +53,7 @@ export default function () {
     transport: 'udp',
     user_agent: 'k6-perf',
     verstat: 'TN-Validation-Passed',
-    via: ['SIP/2.0/UDP 10.0.0.1:5060'],
+    via: ['SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK' + __VU + 'x' + __ITER],
   }), params)
   startLatency.add(start.timings.duration)
   check(start, { 'start returns a verdict': (r) => r.status === 200 && r.json('decision') !== undefined })

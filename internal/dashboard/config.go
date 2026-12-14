@@ -31,6 +31,16 @@ type BackendConfig struct {
 	} `json:"duration"`
 	UserAgentPatternCount     int `json:"user_agent_pattern_count"`
 	BlacklistFeedNetworkCount int `json:"blacklist_feed_network_count"`
+	// Via and Checks are zero when the backend is older than these fields.
+	Via struct {
+		MaxHops int `json:"max_hops"`
+	} `json:"via"`
+	Checks struct {
+		BudgetMS   int            `json:"budget_ms"`
+		TimeoutMS  int            `json:"timeout_ms"`
+		Names      []string       `json:"names"`
+		TimeoutsMS map[string]int `json:"timeouts_ms,omitempty"`
+	} `json:"checks"`
 }
 
 // BackendConfigSource fetches the telemetry backend's own GET /v1/config —

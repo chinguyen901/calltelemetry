@@ -28,5 +28,13 @@
   },
   "user_agent": {
     "patterns": []
+  },
+  "via": {
+    "max_hops": 5
+  },
+  "checks": {
+    "budget_ms": 300,
+    "timeout_ms": 150,
+    "timeouts_ms": {}
   }
 }

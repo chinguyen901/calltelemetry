@@ -20,6 +20,7 @@ import (
 	"calltelemetry/internal/telemetrybackend/reporting"
 	"calltelemetry/internal/telemetrybackend/useragent"
 	"calltelemetry/internal/telemetrybackend/verstat"
+	"calltelemetry/internal/telemetrybackend/via"
 )
 
 const (
@@ -40,6 +41,10 @@ type Engine struct {
 	WarningAt  int
 	Dashboard  *reporting.Client
 	Logger     *slog.Logger
+	// Via is the Via header check's policy.
+	Via via.Policy
+	// Timeouts bounds the start-of-call checks; see DefaultTimeouts.
+	Timeouts Timeouts
 	// Feeds is nil unless PostgreSQL storage is configured.
 	Feeds *feeds.Manager
 
@@ -58,13 +63,15 @@ func NewEngine(blacklist *lists.Blacklist, limiter ratelimit.Limiter, instances 
 		Blacklist: blacklist, Limiter: limiter, Instances: instances, UserAgents: userAgents, Duration: durationPolicy,
 		VerifyAt: verifyAt, WarningAt: warningAt,
 		Dashboard: dashboard, Logger: logger,
+		Via: via.Policy{MaxHops: DefaultMaxViaHops}, Timeouts: DefaultTimeouts,
 		pending: make(map[string]pendingCall),
 	}
 }
 
-// HandleStart runs the number/IP blacklist, verstat, User-Agent, and
-// call-rate checks, reports the resulting verdict to the dashboard, and
-// caches it so HandleEnd can complete it with the call's duration.
+// HandleStart runs every start-of-call check concurrently within the
+// engine's time budget (see checks.go), reports the resulting verdict to the
+// dashboard, and caches it so HandleEnd can complete it with the call's
+// duration.
 func (e *Engine) HandleStart(ctx context.Context, event StartEvent) (Verdict, error) {
 	if err := event.Validate(); err != nil {
 		return Verdict{}, err
@@ -90,93 +97,7 @@ func (e *Engine) HandleStart(ctx context.Context, event StartEvent) (Verdict, er
 		Checks: map[string]string{}, CheckedAt: time.Now().UTC(),
 	}
 
-	// The allowlist only exempts a value from its own blacklist check: the
-	// caller number is an unverified claim, so every other check still runs.
-	if e.Blacklist.AllowsNumber(event.Caller) {
-		verdict.Checks["number_blacklist"] = "allowlisted"
-	} else if entry, hit := e.Blacklist.LookupNumber(event.Caller); hit {
-		verdict.Findings = append(verdict.Findings, Finding{Code: "NUMBER_BLACKLIST_MATCH", Detail: entry.Source})
-		verdict.Checks["number_blacklist"] = "match"
-	} else {
-		verdict.Checks["number_blacklist"] = "clear"
-	}
-
-	if address, err := netip.ParseAddr(event.SourceIP); err != nil {
-		verdict.Checks["ip_blacklist"] = "not_applicable"
-	} else if e.Blacklist.AllowsIP(address) {
-		verdict.Checks["ip_blacklist"] = "allowlisted"
-	} else if entry, hit := e.Blacklist.LookupIP(address); hit {
-		finding := Finding{Code: "SOURCE_IP_BLACKLIST_MATCH", Detail: entry.Source}
-		// Third-party feeds are weaker evidence than a manual confirmation,
-		// so they carry their own code and weight.
-		if entry.Points != 0 && entry.Points != points["SOURCE_IP_BLACKLIST_MATCH"] {
-			finding.Code, finding.Points = "SOURCE_IP_FEED_MATCH", entry.Points
-		}
-		verdict.Findings = append(verdict.Findings, finding)
-		verdict.Checks["ip_blacklist"] = "match"
-	} else {
-		verdict.Checks["ip_blacklist"] = "clear"
-	}
-
-	// Check STIR/SHAKEN verstat and attestation. If verstat is missing or failed, add a finding; if attestation is "gateway", add a finding. Record the classified values in the checks.
-	verstatResult := verstat.Classify(verstatRaw)
-	verdict.Checks["verstat"] = string(verstatResult)
-	switch verstatResult {
-	case verstat.Failed:
-		verdict.Findings = append(verdict.Findings, Finding{Code: "VERSTAT_FAILED"})
-	case verstat.Missing:
-		verdict.Findings = append(verdict.Findings, Finding{Code: "VERSTAT_MISSING"})
-	}
-
-	// Unlike verstat, most real deployments simply don't send this header at
-	// all yet, so "missing" is shown for visibility but — unlike
-	// verstat.AttestationGateway — isn't itself a finding; that would flag nearly
-	// every call and swamp the signal.
-	attestation := verstat.ClassifyAttestation(event.Attestation)
-	verdict.Checks["attestation"] = string(attestation)
-	if attestation == verstat.AttestationGateway {
-		verdict.Findings = append(verdict.Findings, Finding{Code: "ATTESTATION_GATEWAY"})
-	}
-
-	// Check the user agent for suspicious patterns.
-	if pattern, hit := e.UserAgents.Match(event.UserAgent); hit {
-		verdict.Findings = append(verdict.Findings, Finding{Code: "SUSPICIOUS_USER_AGENT", Detail: pattern})
-		verdict.Checks["user_agent"] = "match"
-	} else {
-		verdict.Checks["user_agent"] = "clear"
-	}
-
-	//Check the call rate for the caller and source IP. If either exceeds the configured limit, add a finding and mark the check as "match"; if both are within limits, mark the check as "clear". If the rate check is unavailable, mark it as "unavailable".
-	callerCount, ipCount, err := e.Limiter.Counts(ctx, event.Caller, event.SourceIP, event.CallID)
-	switch {
-	case err != nil:
-		e.Logger.Warn("call rate check unavailable", "error", err)
-		verdict.Checks["call_rate"] = "unavailable"
-	default:
-		verdict.Checks["call_rate"] = "clear"
-		if e.Limiter.CallerLimit > 0 && callerCount > int64(e.Limiter.CallerLimit) {
-			verdict.Findings = append(verdict.Findings, Finding{Code: "CALLER_RATE_HIGH"})
-			verdict.Checks["call_rate"] = "match"
-		}
-		if e.Limiter.IPLimit > 0 && ipCount > int64(e.Limiter.IPLimit) {
-			verdict.Findings = append(verdict.Findings, Finding{Code: "SOURCE_IP_RATE_HIGH"})
-			verdict.Checks["call_rate"] = "match"
-		}
-	}
-
-	// Check Device Instance (SIP instance) for multiple distinct callers. If the SIP instance is empty, mark the check as "not_applicable"; if the count of distinct callers exceeds the configured limit, add a finding and mark the check as "match"; if within limits, mark the check as "clear". If the instance check is unavailable, mark it as "unavailable".
-	if event.SipInstance == "" {
-		verdict.Checks["device_instance"] = "not_applicable"
-	} else if callerCount, err := e.Instances.Count(ctx, event.SipInstance, event.Caller); err != nil {
-		e.Logger.Warn("device instance check unavailable", "error", err)
-		verdict.Checks["device_instance"] = "unavailable"
-	} else {
-		verdict.Checks["device_instance"] = "clear"
-		if e.Instances.DistinctCallerLimit > 0 && callerCount > int64(e.Instances.DistinctCallerLimit) {
-			verdict.Findings = append(verdict.Findings, Finding{Code: "INSTANCE_MULTIPLE_CALLERS"})
-			verdict.Checks["device_instance"] = "match"
-		}
-	}
+	e.runStartChecks(ctx, event, verstatRaw, &verdict)
 
 	// Compute the overall score and decision based on the findings and configured thresholds, store the verdict in the pending map, and submit it to the dashboard.
 	verdict.Score = score(verdict.Findings)
@@ -276,6 +197,16 @@ func (e *Engine) Handler() http.Handler {
 		summary.UserAgentPatternCount = e.UserAgents.Count()
 		_, _, feedCount := e.Blacklist.Snapshot()
 		summary.BlacklistFeedNetworkCount = feedCount
+		summary.Via.MaxHops = e.Via.MaxHops
+		summary.Checks.BudgetMS = int(e.Timeouts.Budget.Milliseconds())
+		summary.Checks.TimeoutMS = int(e.Timeouts.Default.Milliseconds())
+		summary.Checks.Names = CheckNames
+		for name, timeout := range e.Timeouts.PerCheck {
+			if summary.Checks.TimeoutsMS == nil {
+				summary.Checks.TimeoutsMS = map[string]int{}
+			}
+			summary.Checks.TimeoutsMS[name] = int(timeout.Milliseconds())
+		}
 		writeTelemetryJSON(w, http.StatusOK, summary)
 	})
 	mux.HandleFunc("POST /v1/events/start", func(w http.ResponseWriter, r *http.Request) {

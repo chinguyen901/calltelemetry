@@ -48,3 +48,44 @@ func TestLoadConfigRejectsUnknownFields(t *testing.T) {
 		t.Fatal("expected an error for an unknown configuration field")
 	}
 }
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "backend.config.json")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// F1 settings: the time budget and Via hop limit default sensibly, and
+// values that could stall Asterisk or name unknown checks are refused.
+func TestLoadConfigChecksAndVia(t *testing.T) {
+	config, err := LoadConfig(writeConfig(t, `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeouts := config.Timeouts(); timeouts.Budget != DefaultTimeouts.Budget || timeouts.Default != DefaultTimeouts.Default || config.Via.MaxHops != DefaultMaxViaHops {
+		t.Fatalf("defaults: %+v, via %d", timeouts, config.Via.MaxHops)
+	}
+	config, err = LoadConfig(writeConfig(t, `{"checks":{"budget_ms":500,"timeout_ms":100,"timeouts_ms":{"call_rate":400}},"via":{"max_hops":8}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeouts := config.Timeouts(); timeouts.forCheck(CheckCallRate).Milliseconds() != 400 || timeouts.forCheck(CheckVia).Milliseconds() != 100 || config.Via.MaxHops != 8 {
+		t.Fatalf("custom: %+v", timeouts)
+	}
+	for _, bad := range []string{
+		`{"checks":{"budget_ms":5000}}`,
+		`{"checks":{"budget_ms":5}}`,
+		`{"checks":{"budget_ms":200,"timeout_ms":300}}`,
+		`{"checks":{"timeouts_ms":{"no_such_check":10}}}`,
+		`{"checks":{"timeouts_ms":{"call_rate":0}}}`,
+		`{"via":{"max_hops":-1}}`,
+		`{"via":{"max_hops":50}}`,
+	} {
+		if _, err := LoadConfig(writeConfig(t, bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

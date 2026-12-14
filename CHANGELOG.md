@@ -6,6 +6,19 @@ chi tiết nằm trong file `docs/features/` hoặc `docs/architecture/` đượ
 ## [Chưa phát hành]
 
 ### Thêm
+- F1 Engine đánh giá: 8 check đầu cuộc gọi của backend Asterisk chạy song song, mỗi check có timeout
+  riêng (`checks.timeout_ms`, `checks.timeouts_ms`) trong ngân sách chung (`checks.budget_ms`).
+  Check hết giờ hoặc lỗi được ghi `timeout`/`failed`, kèm `CHECK_INCOMPLETE` 0 điểm; `evaluation_ms`
+  trong mỗi verdict. Check Via mới: `VIA_MALFORMED`, `VIA_TOO_MANY_HOPS`, `VIA_SOURCE_MISMATCH`,
+  `VIA_HOP_BLACKLIST_MATCH` (`via.max_hops`). Kịch bản SIPp 8b.
+  ([0003](docs/features/0003-concurrent-checks-and-via.md))
+
+### Sửa
+- Redis client của backend bật `ContextTimeoutEnabled`; trước đó timeout theo context bị bỏ qua.
+
+## 08b6974 — 2026-12-14 (F0)
+
+### Thêm
 - F0 Nền tảng: unit test cho mọi package còn thiếu (detector, runner, sipparser, mtls, admin API,
   evaluation API, rate limit, cầu nối AGI, dashboard-api); `scripts/test.ps1` / `scripts/test.sh`
   chạy unit, integration (PostgreSQL + Redis tạm thời, `-race`, không cho skip) và e2e; Playwright

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AudioLines, ChevronDown, Clock, Fingerprint, IdCard, PhoneOff, Plus, ShieldCheck, Upload, X, Zap,
+  AudioLines, ChevronDown, Clock, Fingerprint, IdCard, PhoneOff, Plus, Route, ShieldCheck, Upload, X, Zap,
 } from 'lucide-react'
 import {
   backendConfigQuery, backendQuery, blacklistQuery, callRulesQuery, DashboardAPIError, featuresQuery, importBlacklist,
@@ -193,10 +193,17 @@ function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
       name: 'User-Agent', icon: PhoneOff, status: 'Required',
       detail: `${data.user_agent_pattern_count} suspicious patterns configured (default scanner signatures plus any added).`,
     },
+    {
+      name: 'Via headers', icon: Route, status: 'Required',
+      detail: `Flags malformed hops, more than ${data.via?.max_hops ?? 5} hops, a newest hop naming another public IP than the sender, and any hop on the blacklist. Via is written by upstream proxies, so these weigh less than the sender's own IP.`,
+    },
   ] as const
+  const checks = data.checks
   return <>
     <section className="panel features-panel" aria-labelledby="supported-features">
       <div className="section-heading"><h2 id="supported-features">Checks this backend runs</h2></div>
+      {checks ? <p className="muted">All {checks.names.length} start-of-call checks run at the same time, each limited to {checks.timeout_ms} ms{checks.timeouts_ms && Object.keys(checks.timeouts_ms).length
+        ? ` (${Object.entries(checks.timeouts_ms).map(([name, ms]) => `${name} ${ms} ms`).join(', ')})` : ''}; the decision is made within {checks.budget_ms} ms. A check that runs out of time is shown as <code>timeout</code> and scores nothing.</p> : null}
       <ul className="feature-grid">
         {features.map(({ name, icon: Icon, status, detail }) => <li key={name}>
           <div className="feature-summary">
