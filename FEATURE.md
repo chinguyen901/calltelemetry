@@ -5,10 +5,10 @@ Cập nhật lần cuối: 2026-12-14.
 
 ## Tóm tắt
 
-- **Hoàn tất theo Definition of Done:** 2/15 (F0, F1)
+- **Hoàn tất theo Definition of Done:** 3/15 (F0, F1, F2)
 - **Gần xong:** 1 (F4)
 - **Một phần:** 7 (F3, F6, F7, F9, F10, F13, F14)
-- **Chưa bắt đầu:** 5 (F2, F5, F8, F11, F12)
+- **Chưa bắt đầu:** 4 (F5, F8, F11, F12)
 
 **Lưu ý:** danh sách giả định Python (FastAPI, pytest, Playwright, k6), nhưng dự án hiện tại viết bằng
 **Go + React** và dùng `go test`.
@@ -18,8 +18,8 @@ Cập nhật lần cuối: 2026-12-14.
 | ID | Feature | Mức độ | Đã có | Còn thiếu |
 | --- | --- | --- | --- | --- |
 | F0 | Nền tảng | **Xong** (2026-12-14) | Giữ Go ([ADR 0002](docs/architecture/0002-go-test-stack.md)); test cho mọi package, `scripts/test.ps1`/`test.sh` (unit, integration với PostgreSQL + Redis tạm thời, e2e), Playwright, k6 + `docs/perf/`, CI GitHub Actions, `CHANGELOG.md`, mẫu ADR, [docs/testing.md](docs/testing.md) | Docker image: để sau khi xong toàn bộ feature (nhánh `backup/docker-4d11f5f`); CI chưa chạy vì chưa push |
-| F1 | Engine đánh giá | **Xong** (2026-12-14) | 8 check (số gọi, IP, verstat, attestation, User-Agent, **Via**, tần suất, thiết bị) chạy **song song**, timeout riêng từng check + ngân sách chung, `timeout`/`failed` không chặn quyết định; duration ở cuối cuộc gọi; chấm điểm, ra `alert_lvl` ([0003](docs/features/0003-concurrent-checks-and-via.md)) | Bật/tắt từng check thuộc F2 |
-| F2 | Off/Monitor/Enforce | Chưa | Pipeline SBC có cờ bật/bắt buộc cho từng trunk | Backend Asterisk không bật/tắt được từng check, chưa có chế độ Monitor |
+| F1 | Engine đánh giá | **Xong** (2026-12-14) | 8 check (số gọi, IP, verstat, attestation, User-Agent, **Via**, tần suất, thiết bị) chạy **song song**, timeout riêng từng check + ngân sách chung, `timeout`/`failed` không chặn quyết định; duration ở cuối cuộc gọi; chấm điểm, ra `alert_lvl` ([0003](docs/features/0003-concurrent-checks-and-via.md)) | — |
+| F2 | Off/Monitor/Enforce | **Xong** (2026-12-14) | Mỗi check của backend Asterisk (gồm `duration`) có chế độ `off` / `monitor` / `enforce`; mặc định trong `checks.modes`, đổi lúc chạy trên dashboard (operator, có nhật ký), lưu PostgreSQL hoặc file; monitor ghi finding không tính điểm và cho biết quyết định "nếu enforce" ([0004](docs/features/0004-check-modes.md)). Pipeline SBC vẫn có cờ bật/bắt buộc theo trunk | Chế độ theo từng trunk/nguồn gọi (backend Asterisk không có khái niệm trunk) |
 | F3 | Rule call rate | Một phần | Giới hạn theo số gọi, theo IP và theo thiết bị (Redis) | Mô hình rule tổng quát; chỉnh trên UI (hiện nằm trong file config); bộ đếm in-memory |
 | F4 | Blacklist bên thứ ba | Gần xong | Chọn nguồn, tự cập nhật theo lịch, CSV, xem trước số mục thêm/gỡ, thay toàn bộ trong một transaction, có UI (`docs/features/0001-third-party-blacklists.md`) | Bảng staging riêng, rollback về bản import trước |
 | F5 | Tra thông tin IP | Chưa | — | Toàn bộ |

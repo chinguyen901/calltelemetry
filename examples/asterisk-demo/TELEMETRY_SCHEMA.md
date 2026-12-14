@@ -132,6 +132,25 @@ their point weight toward `reputation_score`:
 
 A single call can carry multiple findings at once (points sum, capped at 100).
 
+### Check modes (off / monitor / enforce)
+
+Each check, `duration` included, has a mode. Defaults come from `checks.modes` in
+`backend.config.json`; operators change them on the dashboard's "Features & rules" page (or
+`PUT /v1/check-modes/{check}` on the backend), and the change applies to the next call.
+
+- `enforce` (default): as described above.
+- `monitor`: the check runs and its findings are listed with `"mode": "monitor"`, but they score
+  nothing. When a monitored check found something, `analysis` also carries `monitor_score` and
+  `monitor_decision`: what the call would have scored with every monitored check enforced.
+- `off`: the check does not run at all (no lookups, no Redis counter) and `analysis.checks` shows
+  `"off"` for it.
+
+```json
+"findings": [{ "code": "NUMBER_BLACKLIST_MATCH", "detail": "confirmed-fraud", "mode": "monitor" }],
+"reputation_score": 0, "decision": "allow",
+"monitor_score": 100, "monitor_decision": "warning"
+```
+
 Every check in `analysis.checks` runs at the same time, each under its own timeout
 (`checks.timeout_ms`, default 150, or `checks.timeouts_ms.<check>`), and the decision is made within
 `checks.budget_ms` (default 300). A check that ran out of time reports `timeout`; one that crashed
@@ -139,7 +158,7 @@ reports `failed`. `analysis.evaluation_ms` is how long the checks took together.
 
 ### `analysis.reputation_score` / `analysis.decision`
 
-- `reputation_score`: int, 0–100 — sum of the fired findings' points above, capped at 100.
+- `reputation_score`: int, 0–100 — sum of the enforced findings' points above, capped at 100.
 - `decision`: `allow` if score `< verify_at`, `verify` if `verify_at ≤ score < warning_at`, `warning` if
   `score ≥ warning_at`. Thresholds are configurable (`backend.config.json`'s `scoring` block, defaults
   `verify_at: 30`, `warning_at: 70`).

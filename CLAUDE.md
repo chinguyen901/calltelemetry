@@ -191,8 +191,8 @@ checks) → reuses `dashboard-api`'s `/api/dashboard/telemetry` endpoint → das
   local network only), `checks.go` (the 8 start-of-call checks as closures, run concurrently by
   `runner/` under per-check timeouts and a total `checks.budget_ms`; a check that times out or fails
   reports `timeout`/`failed` plus a 0-point `CHECK_INCOMPLETE` and never delays the decision),
-  `listapi.go` (list/feed routes), `event.go` (events, `Verdict`, the per-code scoring table),
-  `config.go`. Sub-packages never import the root; only `feeds` imports `lists`.
+  `listapi.go` (list/feed routes), `modeapi.go` (check-mode routes), `event.go` (events, `Verdict`, the per-code scoring table),
+  `config.go`. Sub-packages never import the root; only `feeds` imports `lists`, and the file stores import `jsonfile`.
   - `lists/` — in-memory blacklist/allowlist/feed matching (every write is saved to an `EntryStore`
     before it applies), JSON-file store, number matching via `default_country_code`.
   - `feeds/` — fixed catalog of third-party IP sources and their parsers (no user-supplied URLs),
@@ -202,6 +202,11 @@ checks) → reuses `dashboard-api`'s `/api/dashboard/telemetry` endpoint → das
     `NewClient` sets `ContextTimeoutEnabled` — without it go-redis ignores context deadlines and the
     per-check timeouts do nothing.
   - `runner/` — generic concurrent check runner (mirrors `internal/evaluation.Runner`).
+  - `modes/` — each check's `off`/`monitor`/`enforce` mode: config defaults (`checks.modes`) overlaid
+    by operator choices saved to a `Store` (`check-modes.json`, or `postgres.Screening` via
+    `migrations/007_check_modes.sql`). Off checks never reach the runner; monitored findings carry
+    `"mode":"monitor"`, score nothing, and fill `monitor_score`/`monitor_decision`.
+  - `jsonfile/` — the atomic JSON file writer both file stores use (retries the rename, for Windows).
   - `via/` — Via header check. PJSIP appends `received=<real source>` to the newest Via of every
     request it hands to AGI, so the newest hop is compared by its sent-by only.
   - `verstat/` — raw header-string classifier for verstat/attestation, **not** cryptographic (contrast

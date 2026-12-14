@@ -171,7 +171,9 @@ works. Both files survive reinstalling the package.
 Re-run `package.sh` on your dev machine, copy the new `dist/call-telemetry-package/` over,
 and re-run `install.sh`, then `setup-database.sh` if you use PostgreSQL — both are safe to run again. `install.sh` replaces the binaries, dashboard and systemd
 units, and leaves your `backend.config.json`, `agi-bridge.json` and `blacklist.json` as they are
-(new defaults land in `backend.config.json.new`). For just restarting without reinstalling:
+(new defaults land in `backend.config.json.new`). `setup-database.sh` applies only the migrations
+that are missing, such as `007_check_modes.sql` (check modes) on an install from before it — without
+it a backend with PostgreSQL fails to start. For just restarting without reinstalling:
 
 ```sh
 sudo systemctl restart call-telemetry-backend call-telemetry-dashboard

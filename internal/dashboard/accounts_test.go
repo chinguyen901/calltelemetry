@@ -169,6 +169,8 @@ func TestRolesLimitAccess(t *testing.T) {
 		{"DELETE", "blacklist?number=1099", "{}", [4]int{401, 403, 201, 201}},
 		{"POST", "blacklist/import", "{}", [4]int{401, 403, 201, 201}},
 		{"POST", "feeds/voipbl/import", "{}", [4]int{401, 403, 201, 201}},
+		{"GET", "check-modes", "", [4]int{401, 201, 201, 201}},
+		{"PUT", "check-modes/via", `{"mode":"monitor"}`, [4]int{401, 403, 201, 201}},
 		{"GET", "accounts", "", [4]int{401, 403, 403, 200}},
 		{"GET", "actions", "", [4]int{401, 403, 403, 200}},
 		{"POST", "accounts", "{}", [4]int{401, 403, 403, 400}},

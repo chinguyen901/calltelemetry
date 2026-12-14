@@ -21,6 +21,7 @@ import (
 	"calltelemetry/internal/telemetrybackend/duration"
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/modes"
 	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"calltelemetry/internal/telemetrybackend/reporting"
 	"calltelemetry/internal/telemetrybackend/useragent"
@@ -50,7 +51,7 @@ func run(path string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	blacklist, feedManager, closeStore, err := openBlacklist(ctx, config, logger)
+	blacklist, feedManager, modeStore, closeStore, err := openBlacklist(ctx, config, logger)
 	if err != nil {
 		return err
 	}
@@ -84,6 +85,9 @@ func run(path string, logger *slog.Logger) error {
 	engine.Feeds = feedManager
 	engine.Via = via.Policy{MaxHops: config.Via.MaxHops}
 	engine.Timeouts = config.Timeouts()
+	if engine.Modes, err = modes.NewRegistry(ctx, telemetrybackend.ModeCheckNames, config.Checks.Modes, modeStore); err != nil {
+		return err
+	}
 
 	listener, err := net.Listen("tcp", config.ListenAddress)
 	if err != nil {
@@ -108,51 +112,52 @@ func run(path string, logger *slog.Logger) error {
 	}
 }
 
-// openBlacklist keeps the lists in PostgreSQL when SCREENING_DATABASE_URL is
-// set, which also enables the third-party feeds, and otherwise in the
-// configured JSON file. The first start against an empty database copies the
-// file's entries over; from then on the file is ignored.
+// openBlacklist keeps the lists and the check modes in PostgreSQL when
+// SCREENING_DATABASE_URL is set, which also enables the third-party feeds,
+// and otherwise in the configured JSON files. The first start against an
+// empty database copies the blacklist file's entries over; from then on the
+// file is ignored.
 func openBlacklist(ctx context.Context, config telemetrybackend.Config, logger *slog.Logger) (
-	*lists.Blacklist, *feeds.Manager, func(), error) {
+	*lists.Blacklist, *feeds.Manager, modes.Store, func(), error) {
 	file := lists.NewFileStore(config.Blacklist.File)
 	databaseURL := os.Getenv("SCREENING_DATABASE_URL")
 	if databaseURL == "" {
 		blacklist, err := lists.NewBlacklist(ctx, file, config.DefaultCountryCode)
-		return blacklist, nil, func() {}, err
+		return blacklist, nil, modes.NewFileStore(config.Checks.ModesFile), func() {}, err
 	}
 	store, err := postgres.Open(ctx, databaseURL)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	blacklist, feedManager, err := openScreening(ctx, store, file, config, logger)
+	blacklist, feedManager, screening, err := openScreening(ctx, store, file, config, logger)
 	if err != nil {
 		store.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return blacklist, feedManager, store.Close, nil
+	return blacklist, feedManager, screening, store.Close, nil
 }
 
 func openScreening(ctx context.Context, store *postgres.Store, file lists.EntryStore, config telemetrybackend.Config, logger *slog.Logger) (
-	*lists.Blacklist, *feeds.Manager, error) {
+	*lists.Blacklist, *feeds.Manager, *postgres.Screening, error) {
 	load, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	screening, err := store.Screening(load, config.Tenant)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	blacklist, err := lists.NewBlacklist(load, screening, config.DefaultCountryCode)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	copied, err := blacklist.Seed(load, file)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if copied > 0 {
 		logger.Info("copied the blacklist file into PostgreSQL", "entries", copied)
 	}
 	feedManager, err := feeds.Start(ctx, blacklist, screening, logger)
-	return blacklist, feedManager, err
+	return blacklist, feedManager, screening, err
 }
 
 func openRedis(address string) (*redis.Client, error) {

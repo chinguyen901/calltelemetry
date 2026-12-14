@@ -1,7 +1,6 @@
 package lists
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,8 @@ import (
 	"maps"
 	"net/netip"
 	"os"
-	"path/filepath"
+
+	"calltelemetry/internal/telemetrybackend/jsonfile"
 )
 
 type persistedBlacklist struct {
@@ -105,30 +105,8 @@ func (s *fileStore) write(next persistedBlacklist) error {
 		s.state = next
 		return nil
 	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(next); err != nil {
-		return fmt.Errorf("encode blacklist file: %w", err)
-	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create blacklist directory: %w", err)
-	}
-	temp, err := os.CreateTemp(dir, ".blacklist-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create blacklist temp file: %w", err)
-	}
-	defer os.Remove(temp.Name())
-	if _, err := temp.Write(buffer.Bytes()); err != nil {
-		temp.Close()
-		return fmt.Errorf("write blacklist file: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("write blacklist file: %w", err)
-	}
-	if err := os.Rename(temp.Name(), s.path); err != nil {
-		return fmt.Errorf("replace blacklist file: %w", err)
+	if err := jsonfile.Write(s.path, next); err != nil {
+		return fmt.Errorf("save blacklist file: %w", err)
 	}
 	s.state = next
 	return nil

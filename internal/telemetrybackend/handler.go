@@ -16,6 +16,7 @@ import (
 	"calltelemetry/internal/telemetrybackend/duration"
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/modes"
 	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"calltelemetry/internal/telemetrybackend/reporting"
 	"calltelemetry/internal/telemetrybackend/useragent"
@@ -47,6 +48,9 @@ type Engine struct {
 	Timeouts Timeouts
 	// Feeds is nil unless PostgreSQL storage is configured.
 	Feeds *feeds.Manager
+	// Modes holds each check's off/monitor/enforce mode. NewEngine starts
+	// with every check enforced and kept in memory.
+	Modes *modes.Registry
 
 	mu      sync.Mutex
 	pending map[string]pendingCall
@@ -59,7 +63,10 @@ type pendingCall struct {
 
 func NewEngine(blacklist *lists.Blacklist, limiter ratelimit.Limiter, instances ratelimit.InstanceGuard, userAgents useragent.Matcher,
 	durationPolicy duration.Policy, verifyAt, warningAt int, dashboard *reporting.Client, logger *slog.Logger) *Engine {
+	// An in-memory store never fails to load.
+	registry, _ := modes.NewRegistry(context.Background(), ModeCheckNames, nil, modes.NewFileStore(""))
 	return &Engine{
+		Modes:     registry,
 		Blacklist: blacklist, Limiter: limiter, Instances: instances, UserAgents: userAgents, Duration: durationPolicy,
 		VerifyAt: verifyAt, WarningAt: warningAt,
 		Dashboard: dashboard, Logger: logger,
@@ -100,8 +107,7 @@ func (e *Engine) HandleStart(ctx context.Context, event StartEvent) (Verdict, er
 	e.runStartChecks(ctx, event, verstatRaw, &verdict)
 
 	// Compute the overall score and decision based on the findings and configured thresholds, store the verdict in the pending map, and submit it to the dashboard.
-	verdict.Score = score(verdict.Findings)
-	verdict.Decision = decide(verdict.Score, e.VerifyAt, e.WarningAt)
+	scoreVerdict(&verdict, e.VerifyAt, e.WarningAt)
 	e.storePending(verdict)
 	e.Dashboard.Submit(toDashboardEvent(verdict), toTrimmedDashboardEvent(verdict))
 	return verdict, nil
@@ -118,11 +124,15 @@ func (e *Engine) HandleEnd(_ context.Context, event EndEvent) (Verdict, error) {
 	seconds := event.DurationSec
 	verdict.DurationS = &seconds
 	verdict.CheckedAt = time.Now().UTC()
-	if reason, abnormal := e.Duration.Classify(seconds); abnormal {
-		verdict.Findings = append(verdict.Findings, Finding{Code: "ABNORMAL_DURATION", Detail: reason})
+	if mode := e.Modes.Mode(CheckDuration); mode == modes.Off {
+		verdict.Checks[CheckDuration] = string(modes.Off)
+	} else if reason, abnormal := e.Duration.Classify(seconds); abnormal {
+		verdict.Checks[CheckDuration] = "match"
+		verdict.Findings = append(verdict.Findings, withMode([]Finding{{Code: "ABNORMAL_DURATION", Detail: reason}}, mode)...)
+	} else {
+		verdict.Checks[CheckDuration] = "clear"
 	}
-	verdict.Score = score(verdict.Findings)
-	verdict.Decision = decide(verdict.Score, e.VerifyAt, e.WarningAt)
+	scoreVerdict(&verdict, e.VerifyAt, e.WarningAt)
 	e.Dashboard.Submit(toDashboardEvent(verdict), toTrimmedDashboardEvent(verdict))
 	return verdict, nil
 }
@@ -283,6 +293,7 @@ func (e *Engine) Handler() http.Handler {
 		})
 	})
 	e.registerListRoutes(mux)
+	e.registerModeRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)

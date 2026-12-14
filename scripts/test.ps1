@@ -15,6 +15,10 @@ Set-Location $root
 New-Item -ItemType Directory -Force .cache | Out-Null
 
 function Invoke-Checked([scriptblock]$Command) {
+    # Judge native tools by exit code only: Windows PowerShell 5.1 turns any
+    # line they write to stderr into a terminating error under 'Stop' when
+    # the output is captured (CI logs, redirection).
+    $ErrorActionPreference = 'Continue'
     & $Command
     if ($LASTEXITCODE -ne 0) { throw "command failed with exit code $LASTEXITCODE" }
 }

@@ -4,7 +4,7 @@ import {
   AudioLines, ChevronDown, Clock, Fingerprint, IdCard, PhoneOff, Plus, Route, ShieldCheck, Upload, X, Zap,
 } from 'lucide-react'
 import {
-  backendConfigQuery, backendQuery, blacklistQuery, callRulesQuery, DashboardAPIError, featuresQuery, importBlacklist,
+  backendConfigQuery, backendQuery, blacklistQuery, callRulesQuery, checkModesQuery, DashboardAPIError, featuresQuery, importBlacklist,
   saveCallRule, testCallRules,
   type BackendConfig, type BlacklistImportEntry, type BlacklistImportResult, type CallRule, type RuleSpec,
   type TrunkFeatures,
@@ -12,6 +12,7 @@ import {
 import { QueryMessage, RefreshError } from './components'
 import { useCanEdit } from './account'
 import { AllowlistPanel, FeedsPanel } from './lists'
+import { CheckModesPanel, ModeBadge, summarizeModes } from './modes'
 import './features.css'
 
 const kinds = { number: 'Caller number', domain: 'SIP domain' } as const
@@ -48,6 +49,7 @@ function TelemetryFeaturesScreen() {
         <RefreshError error={config.error} />
         <QueryMessage loading={config.isPending} error={config.error} retry={() => void config.refetch()} />
       </section>}
+    <CheckModesPanel />
     <FeedsPanel />
     {canEdit ? <BlacklistImportPanel /> : null}
     <AllowlistPanel />
@@ -164,37 +166,38 @@ function BlacklistImportPanel() {
 }
 
 function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
+  const modes = useQuery(checkModesQuery)
   const features = [
     {
-      name: 'Number & network blacklist', icon: ShieldCheck, status: 'Required',
+      name: 'Number & network blacklist', icon: ShieldCheck, checks: ['number_blacklist', 'ip_blacklist'],
       detail: data.blacklist_feed_network_count > 0
         ? `${data.blacklist_feed_network_count} network(s) loaded from third-party sources, plus confirmed entries added by hand.`
         : 'Confirmed entries only. No third-party source is imported.',
     },
     {
-      name: 'STIR/SHAKEN verstat & attestation', icon: Fingerprint, status: 'Required',
+      name: 'STIR/SHAKEN verstat & attestation', icon: Fingerprint, checks: ['verstat', 'attestation'],
       detail: 'Reads verstat from a dedicated header or a From/P-Asserted-Identity parameter, plus P-Attestation-Indicator (A/B/C) — string reads, not cryptographic verification.',
     },
     {
-      name: 'Call rate', icon: AudioLines, status: 'Required',
+      name: 'Call rate', icon: AudioLines, checks: ['call_rate'],
       detail: `Flags more than ${data.rate_limit.caller_limit} calls from the same number, or ${data.rate_limit.ip_limit} from the same source IP, within ${data.rate_limit.window_seconds}s.`,
     },
     {
-      name: 'Device instance (+sip.instance)', icon: Fingerprint, status: 'Required',
+      name: 'Device instance (+sip.instance)', icon: Fingerprint, checks: ['device_instance'],
       detail: `Flags one device placing calls as more than ${data.instance_fraud.distinct_caller_limit} distinct numbers within ${data.instance_fraud.window_seconds}s.`,
     },
     {
-      name: 'Call duration', icon: Clock, status: 'Required',
+      name: 'Call duration', icon: Clock, checks: ['duration'],
       detail: data.duration.max_seconds > 0
         ? `Flags calls shorter than ${data.duration.min_seconds}s or longer than ${data.duration.max_seconds}s.`
         : `Flags calls shorter than ${data.duration.min_seconds}s (no upper bound configured).`,
     },
     {
-      name: 'User-Agent', icon: PhoneOff, status: 'Required',
+      name: 'User-Agent', icon: PhoneOff, checks: ['user_agent'],
       detail: `${data.user_agent_pattern_count} suspicious patterns configured (default scanner signatures plus any added).`,
     },
     {
-      name: 'Via headers', icon: Route, status: 'Required',
+      name: 'Via headers', icon: Route, checks: ['via'],
       detail: `Flags malformed hops, more than ${data.via?.max_hops ?? 5} hops, a newest hop naming another public IP than the sender, and any hop on the blacklist. Via is written by upstream proxies, so these weigh less than the sender's own IP.`,
     },
   ] as const
@@ -202,22 +205,25 @@ function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
   return <>
     <section className="panel features-panel" aria-labelledby="supported-features">
       <div className="section-heading"><h2 id="supported-features">Checks this backend runs</h2></div>
-      {checks ? <p className="muted">All {checks.names.length} start-of-call checks run at the same time, each limited to {checks.timeout_ms} ms{checks.timeouts_ms && Object.keys(checks.timeouts_ms).length
+      {checks ? <p className="muted">The {checks.names.length} start-of-call checks that are not off run at the same time, each limited to {checks.timeout_ms} ms{checks.timeouts_ms && Object.keys(checks.timeouts_ms).length
         ? ` (${Object.entries(checks.timeouts_ms).map(([name, ms]) => `${name} ${ms} ms`).join(', ')})` : ''}; the decision is made within {checks.budget_ms} ms. A check that runs out of time is shown as <code>timeout</code> and scores nothing.</p> : null}
       <ul className="feature-grid">
-        {features.map(({ name, icon: Icon, status, detail }) => <li key={name}>
+        {features.map(({ name, icon: Icon, checks: names, detail }) => {
+          const mode = summarizeModes(modes.data?.checks, names)
+          return <li key={name}>
           <div className="feature-summary">
             <span className="metric-icon volume"><Icon size={21} aria-hidden="true" /></span>
             <h3>{name}</h3>
-            <span className="badge required">{status}</span>
+            {mode ? <ModeBadge mode={mode} /> : null}
           </div>
           <p>{detail}</p>
-        </li>)}
+        </li>
+        })}
       </ul>
     </section>
     <section className="panel table-panel" aria-labelledby="scoring-thresholds">
       <div className="section-heading">
-        <div><h2 id="scoring-thresholds">Scoring</h2><p>Every finding adds points; the total decides the proposed action.</p></div>
+        <div><h2 id="scoring-thresholds">Scoring</h2><p>Every finding of an enforced check adds points; the total decides the proposed action.</p></div>
       </div>
       <div className="table-scroll" role="region" aria-label="Scoring thresholds">
         <table>

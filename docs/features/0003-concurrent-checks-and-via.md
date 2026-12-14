@@ -1,7 +1,7 @@
 # 0003. F1 — Engine đánh giá: check song song có timeout, và check Via
 
 - **Trạng thái:** Hoàn tất
-- **Commit:** <hash, điền khi commit>
+- **Commit:** 966af50
 - **Ngày:** 2026-12-14
 
 ## Mục tiêu

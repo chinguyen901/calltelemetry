@@ -69,7 +69,12 @@ function TelemetryDialog({ row, onDismiss }: { row: TelemetryEvent; onDismiss: (
         <X size={21} aria-hidden="true" />
       </button>
     </div>
-    <div className="detail-summary"><AlertBadge level={row.alert_lvl} /></div>
+    <div className="detail-summary">
+      <AlertBadge level={row.alert_lvl} />
+      {row.details.analysis?.monitor_decision
+        ? <span className="monitor-result">With monitored checks enforced: <AlertBadge level={row.details.analysis.monitor_decision} />
+          ({row.details.analysis.monitor_score ?? 0} points)</span> : null}
+    </div>
     <h3>Output JSON</h3>
     <pre className="telemetry-json">{JSON.stringify(
       {

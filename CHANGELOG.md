@@ -6,6 +6,23 @@ chi tiết nằm trong file `docs/features/` hoặc `docs/architecture/` đượ
 ## [Chưa phát hành]
 
 ### Thêm
+- F2 Off/Monitor/Enforce: mỗi check của backend Asterisk (8 check đầu cuộc gọi + `duration`) có chế
+  độ `enforce` (tính điểm), `monitor` (chạy và ghi finding với `"mode": "monitor"` nhưng không tính
+  điểm; verdict có `monitor_score`/`monitor_decision`) hoặc `off` (không chạy, không đếm Redis).
+  Mặc định trong `checks.modes`; đổi lúc chạy trên trang "Features & rules" (quyền operator, có ghi
+  nhật ký) hoặc `PUT /v1/check-modes/{check}`; lưu vào PostgreSQL (migration
+  `007_check_modes.sql`) hoặc `check-modes.json`. Thẻ check hiện chế độ thật.
+  ([0004](docs/features/0004-check-modes.md))
+
+### Sửa
+- Ghi file JSON của backend (blacklist, chế độ check) thử rename lại khi Windows tạm khóa file;
+  trước đó `TestListAPI` thỉnh thoảng fail trên Windows.
+- `scripts/test.ps1` chỉ dựa vào exit code của lệnh native; trước đó Windows PowerShell 5.1 dừng
+  script khi pnpm ghi ra stderr lúc output bị bắt lại (log CI, chuyển hướng).
+
+## 966af50 — 2026-12-14 (F1)
+
+### Thêm
 - F1 Engine đánh giá: 8 check đầu cuộc gọi của backend Asterisk chạy song song, mỗi check có timeout
   riêng (`checks.timeout_ms`, `checks.timeouts_ms`) trong ngân sách chung (`checks.budget_ms`).
   Check hết giờ hoặc lỗi được ghi `timeout`/`failed`, kèm `CHECK_INCOMPLETE` 0 điểm; `evaluation_ms`

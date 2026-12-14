@@ -13,5 +13,6 @@
   "instance_fraud": { "window_seconds": 60, "distinct_caller_limit": 3 },
   "scoring": { "verify_at": 30, "warning_at": 70 },
   "duration": { "min_seconds": 1.5, "max_seconds": 0 },
-  "user_agent": { "patterns": [] }
+  "user_agent": { "patterns": [] },
+  "checks": { "modes": { "attestation": "monitor" }, "modes_file": "/tmp/perf-check-modes.json" }
 }

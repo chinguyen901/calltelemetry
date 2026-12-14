@@ -35,6 +35,7 @@
   "checks": {
     "budget_ms": 300,
     "timeout_ms": 150,
-    "timeouts_ms": {}
+    "timeouts_ms": {},
+    "modes": {}
   }
 }

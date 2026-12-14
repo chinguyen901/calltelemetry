@@ -1,16 +1,7 @@
-import { test as base, expect } from '@playwright/test'
+import { expect, test } from './fixtures'
 
 // The dashboard must load from the Go server, reach its API, and render the
-// demo data. Every test also fails on any uncaught error in the browser.
-const test = base.extend<{ pageErrors: string[] }>({
-  pageErrors: [async ({ page }, use) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await use(errors)
-    expect(errors, 'uncaught errors in the page').toEqual([])
-  }, { auto: true }],
-})
-
+// demo data.
 test('overview connects to the API and shows recent evaluations', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1, name: 'Call overview' })).toBeVisible()

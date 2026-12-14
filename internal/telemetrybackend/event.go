@@ -7,10 +7,12 @@ package telemetrybackend
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"calltelemetry/internal/telemetrybackend/modes"
 	"calltelemetry/internal/telemetrybackend/reporting"
 )
 
@@ -127,29 +129,37 @@ type Finding struct {
 	// Points overrides the code's fixed weight, for findings whose weight
 	// depends on which third-party feed matched.
 	Points int `json:"points,omitempty"`
+	// Mode is "monitor" when the finding came from a monitored check, which
+	// is recorded but never scored. Enforced findings leave it empty.
+	Mode modes.Mode `json:"mode,omitempty"`
 }
 
 // Verdict is the backend's own record of a call's checks, independent of
 // the wire shape it reports to the dashboard.
 type Verdict struct {
-	CallID            string            `json:"call_id"`
-	Trunk             string            `json:"trunk"`
-	Caller            string            `json:"caller"`
-	Called            string            `json:"called"`
-	SourceIP          string            `json:"source_ip"`
-	UserAgent         string            `json:"user_agent"`
-	VerStat           string            `json:"verstat"`
-	Attestation       string            `json:"attestation"`
-	SipInstance       string            `json:"sip_instance"`
-	From              string            `json:"from"`
-	PAssertedIdentity string            `json:"p_asserted_identity"`
-	Identity          string            `json:"identity"`
-	Via               []string          `json:"via"`
-	Score             int               `json:"score"`
-	Decision          Decision          `json:"decision"`
-	Findings          []Finding         `json:"findings"`
-	Checks            map[string]string `json:"checks"`
-	DurationS         *float64          `json:"duration_seconds,omitempty"`
+	CallID            string   `json:"call_id"`
+	Trunk             string   `json:"trunk"`
+	Caller            string   `json:"caller"`
+	Called            string   `json:"called"`
+	SourceIP          string   `json:"source_ip"`
+	UserAgent         string   `json:"user_agent"`
+	VerStat           string   `json:"verstat"`
+	Attestation       string   `json:"attestation"`
+	SipInstance       string   `json:"sip_instance"`
+	From              string   `json:"from"`
+	PAssertedIdentity string   `json:"p_asserted_identity"`
+	Identity          string   `json:"identity"`
+	Via               []string `json:"via"`
+	Score             int      `json:"score"`
+	Decision          Decision `json:"decision"`
+	// MonitorScore and MonitorDecision are what the call would have scored
+	// with every monitored check enforced. They are set only when a
+	// monitored check produced a finding.
+	MonitorScore    int               `json:"monitor_score,omitempty"`
+	MonitorDecision Decision          `json:"monitor_decision,omitempty"`
+	Findings        []Finding         `json:"findings"`
+	Checks          map[string]string `json:"checks"`
+	DurationS       *float64          `json:"duration_seconds,omitempty"`
 	// EvaluationMS is how long the start-of-call checks took together.
 	EvaluationMS int64     `json:"evaluation_ms"`
 	CheckedAt    time.Time `json:"checked_at"`
@@ -179,10 +189,14 @@ var points = map[string]int{
 	// it is shown on the dashboard but scores 0.
 }
 
-// score sums the points of every current finding, capped at 100.
-func score(findings []Finding) int {
+// score sums the points of the enforced findings, or of every finding when
+// includeMonitored is set, capped at 100.
+func score(findings []Finding, includeMonitored bool) int {
 	total := 0
 	for _, finding := range findings {
+		if finding.Mode == modes.Monitor && !includeMonitored {
+			continue
+		}
 		if finding.Points != 0 {
 			total += finding.Points
 		} else {
@@ -208,14 +222,32 @@ func decide(points, verifyAt, warningAt int) Decision {
 	}
 }
 
+// scoreVerdict sets the verdict's score and decision from its enforced
+// findings, and the monitor score and decision when a monitored check found
+// something.
+func scoreVerdict(v *Verdict, verifyAt, warningAt int) {
+	v.Score = score(v.Findings, false)
+	v.Decision = decide(v.Score, verifyAt, warningAt)
+	v.MonitorScore, v.MonitorDecision = 0, ""
+	if slices.ContainsFunc(v.Findings, func(f Finding) bool { return f.Mode == modes.Monitor }) {
+		v.MonitorScore = score(v.Findings, true)
+		v.MonitorDecision = decide(v.MonitorScore, verifyAt, warningAt)
+	}
+}
+
 func analysisDetails(v Verdict) map[string]any {
-	return map[string]any{
+	details := map[string]any{
 		"checks":           v.Checks,
 		"findings":         v.Findings,
 		"reputation_score": v.Score,
 		"decision":         v.Decision,
 		"evaluation_ms":    v.EvaluationMS,
 	}
+	if v.MonitorDecision != "" {
+		details["monitor_score"] = v.MonitorScore
+		details["monitor_decision"] = v.MonitorDecision
+	}
+	return details
 }
 
 func toDashboardEvent(v Verdict) reporting.Event {

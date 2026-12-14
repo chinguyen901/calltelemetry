@@ -229,7 +229,16 @@ export type TelemetryDetails = {
   duration_seconds?: number
   raw?: { sip_headers?: Record<string, unknown> }
   normalized?: Record<string, unknown>
-  analysis?: { checks?: Record<string, string>; findings?: unknown[]; reputation_score?: number; decision?: string }
+  analysis?: {
+    checks?: Record<string, string>
+    findings?: unknown[]
+    reputation_score?: number
+    decision?: string
+    // Set when a monitored check found something: the result had every
+    // monitored check been enforced.
+    monitor_score?: number
+    monitor_decision?: string
+  }
 }
 
 export type TelemetryEvent = {
@@ -337,6 +346,23 @@ export function changeFeed(id: string, action: FeedAction) {
 
 export function feedPreviewURL(id: string, previewID: string) {
   return `/api/dashboard/feeds/${encodeURIComponent(id)}/previews/${encodeURIComponent(previewID)}`
+}
+
+export const checkModes = [
+  { value: 'enforce', label: 'Enforce' },
+  { value: 'monitor', label: 'Monitor' },
+  { value: 'off', label: 'Off' },
+] as const
+export type CheckMode = (typeof checkModes)[number]['value']
+export type CheckModeState = { check: string; mode: CheckMode; default: CheckMode }
+
+export const checkModesQuery = queryOptions({
+  queryKey: ['check-modes'],
+  queryFn: ({ signal }) => read<{ checks: CheckModeState[] }>('check-modes', signal),
+})
+
+export function setCheckMode(check: string, mode: CheckMode) {
+  return send<{ check: string; mode: CheckMode }>(`check-modes/${encodeURIComponent(check)}`, 'PUT', { mode })
 }
 
 export type BackendConfig = {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/modes"
 )
 
 type blacklistSettings struct {
@@ -43,6 +44,12 @@ type checkSettings struct {
 	TimeoutMS int `json:"timeout_ms"`
 	// TimeoutsMS overrides TimeoutMS for single checks, by check name.
 	TimeoutsMS map[string]int `json:"timeouts_ms"`
+	// Modes sets the default off/monitor/enforce mode, by check name; checks
+	// left out are enforced. Operators can override a default at run time.
+	Modes map[string]modes.Mode `json:"modes"`
+	// ModesFile keeps those overrides when PostgreSQL is not configured. A
+	// relative path is resolved against the configuration file's directory.
+	ModesFile string `json:"modes_file"`
 }
 
 type viaSettings struct {
@@ -122,6 +129,14 @@ func (c *Config) validateChecks() error {
 			return fmt.Errorf("checks.timeouts_ms.%s must be between 1 and checks.budget_ms", name)
 		}
 	}
+	for name, mode := range c.Checks.Modes {
+		if !slices.Contains(ModeCheckNames, name) {
+			return fmt.Errorf("checks.modes: unknown check %q", name)
+		}
+		if _, err := modes.Parse(string(mode)); err != nil {
+			return fmt.Errorf("checks.modes.%s: %w", name, err)
+		}
+	}
 	if c.Via.MaxHops == 0 {
 		c.Via.MaxHops = DefaultMaxViaHops
 	}
@@ -160,6 +175,10 @@ func LoadConfig(path string) (Config, error) {
 
 	dir := filepath.Dir(path)
 	config.Blacklist.File = resolvePath(dir, config.Blacklist.File)
+	if config.Checks.ModesFile == "" {
+		config.Checks.ModesFile = "check-modes.json"
+	}
+	config.Checks.ModesFile = resolvePath(dir, config.Checks.ModesFile)
 
 	if config.ListenAddress == "" {
 		config.ListenAddress = "127.0.0.1:9070"

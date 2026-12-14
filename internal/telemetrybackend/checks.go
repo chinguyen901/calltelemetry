@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"time"
 
+	"calltelemetry/internal/telemetrybackend/modes"
 	"calltelemetry/internal/telemetrybackend/runner"
 	"calltelemetry/internal/telemetrybackend/verstat"
 )
@@ -19,6 +20,8 @@ const (
 	CheckVia             = "via"
 	CheckCallRate        = "call_rate"
 	CheckDeviceInstance  = "device_instance"
+	// CheckDuration runs at call end, not with the start-of-call checks.
+	CheckDuration = "duration"
 )
 
 // CheckNames lists every start-of-call check in the order they are reported.
@@ -26,6 +29,10 @@ var CheckNames = []string{
 	CheckNumberBlacklist, CheckIPBlacklist, CheckVerstat, CheckAttestation,
 	CheckUserAgent, CheckVia, CheckCallRate, CheckDeviceInstance,
 }
+
+// ModeCheckNames lists every check that has an off/monitor/enforce mode:
+// the start-of-call checks and the call-end duration check.
+var ModeCheckNames = append(append([]string{}, CheckNames...), CheckDuration)
 
 // Timeouts bounds how long the start-of-call checks may take. Budget is the
 // whole decision; each check also gets its own timeout (PerCheck, or Default)
@@ -57,9 +64,10 @@ func result(status string, findings ...Finding) outcome {
 	return outcome{Status: status, Findings: findings}
 }
 
-// startChecks builds one runner check per start-of-call check. Each closes
-// over the event only, so they can run in any order and at the same time.
-func (e *Engine) startChecks(event StartEvent, verstatRaw string) []runner.Check[Finding] {
+// startChecks builds one runner check for each named start-of-call check.
+// Each closes over the event only, so they can run in any order and at the
+// same time.
+func (e *Engine) startChecks(event StartEvent, verstatRaw string, names []string) []runner.Check[Finding] {
 	source, sourceErr := netip.ParseAddr(event.SourceIP)
 	source = source.Unmap()
 	run := map[string]func(context.Context) outcome{
@@ -153,8 +161,8 @@ func (e *Engine) startChecks(event StartEvent, verstatRaw string) []runner.Check
 			return result("clear")
 		},
 	}
-	checks := make([]runner.Check[Finding], 0, len(CheckNames))
-	for _, name := range CheckNames {
+	checks := make([]runner.Check[Finding], 0, len(names))
+	for _, name := range names {
 		checks = append(checks, runner.Check[Finding]{Name: name, Timeout: e.Timeouts.forCheck(name), Run: run[name]})
 	}
 	return checks
@@ -187,20 +195,49 @@ func (e *Engine) checkVia(headers []string, source netip.Addr) outcome {
 	return result("clear")
 }
 
-// runStartChecks runs every start-of-call check concurrently and records
-// each status and finding on the verdict, in CheckNames order. A check that
-// timed out or failed adds a zero-point CHECK_INCOMPLETE finding, so the
-// gap is visible on the dashboard without changing the decision.
+// runStartChecks runs every start-of-call check that is not off, all at
+// once, and records each status and finding on the verdict in CheckNames
+// order. An off check reports status "off" and does no work at all, not even
+// a Redis counter. A monitored check's findings are tagged so they never
+// score. A check that timed out or failed adds a zero-point CHECK_INCOMPLETE
+// finding, so the gap is visible on the dashboard without changing the
+// decision.
 func (e *Engine) runStartChecks(ctx context.Context, event StartEvent, verstatRaw string, verdict *Verdict) {
 	started := time.Now()
-	outcomes := runner.Run(ctx, e.Timeouts.Budget, e.Logger, e.startChecks(event, verstatRaw))
-	for index, name := range CheckNames {
+	// Read each mode once, so a change made during the call applies whole.
+	checkModes := make(map[string]modes.Mode, len(CheckNames))
+	active := make([]string, 0, len(CheckNames))
+	for _, name := range CheckNames {
+		checkModes[name] = e.Modes.Mode(name)
+		if checkModes[name] == modes.Off {
+			verdict.Checks[name] = string(modes.Off)
+			continue
+		}
+		active = append(active, name)
+	}
+	outcomes := runner.Run(ctx, e.Timeouts.Budget, e.Logger, e.startChecks(event, verstatRaw, active))
+	for index, name := range active {
 		outcome := outcomes[index]
 		verdict.Checks[name] = outcome.Status
-		verdict.Findings = append(verdict.Findings, outcome.Findings...)
+		findings := outcome.Findings
 		if outcome.Status == runner.Timeout || outcome.Status == runner.Failed {
-			verdict.Findings = append(verdict.Findings, Finding{Code: "CHECK_INCOMPLETE", Detail: name + " " + outcome.Status})
+			findings = append(findings, Finding{Code: "CHECK_INCOMPLETE", Detail: name + " " + outcome.Status})
 		}
+		verdict.Findings = append(verdict.Findings, withMode(findings, checkModes[name])...)
 	}
 	verdict.EvaluationMS = time.Since(started).Milliseconds()
+}
+
+// withMode tags a monitored check's findings; enforced findings stay as they
+// are, so verdicts look the same as before modes existed.
+func withMode(findings []Finding, mode modes.Mode) []Finding {
+	if mode != modes.Monitor {
+		return findings
+	}
+	tagged := make([]Finding, len(findings))
+	for index, finding := range findings {
+		finding.Mode = modes.Monitor
+		tagged[index] = finding
+	}
+	return tagged
 }

@@ -108,7 +108,7 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
   "duration": { "min_seconds": 1.5, "max_seconds": 0 },
   "user_agent": { "patterns": [] },
   "via": { "max_hops": 5 },
-  "checks": { "budget_ms": 300, "timeout_ms": 150, "timeouts_ms": {} }
+  "checks": { "budget_ms": 300, "timeout_ms": 150, "timeouts_ms": {}, "modes": {} }
 }
 ```
 
@@ -118,6 +118,12 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
   (chỉnh riêng từng check bằng `timeouts_ms`, vd `{"call_rate": 250}`). Cả lượt check không quá
   `budget_ms` ms (tối đa 1500, vì AGI chỉ chờ backend 2 giây). Check hết giờ được ghi là `timeout`,
   có finding `CHECK_INCOMPLETE` 0 điểm, còn quyết định vẫn dựa trên các check khác.
+- `checks.modes`: chế độ mặc định của từng check — `enforce` (tính điểm, mặc định), `monitor` (vẫn
+  chạy và ghi finding nhưng không tính điểm, verdict có thêm `monitor_score`/`monitor_decision`) hoặc
+  `off` (không chạy). Vd `{"via": "monitor", "duration": "off"}`. Đổi lúc đang chạy trên trang
+  "Features & rules" (quyền operator), không cần restart. Lựa chọn đó được lưu vào PostgreSQL nếu
+  có, nếu không thì vào `check-modes.json` cạnh file cấu hình (đổi bằng `checks.modes_file`), và
+  được ưu tiên hơn giá trị trong `checks.modes`.
 - `via.max_hops`: số hop Via tối đa trước khi báo `VIA_TOO_MANY_HOPS` (1–20).
 - `default_country_code`: mã quốc gia để chuẩn hoá số, nên `0987654321`, `84987654321` và
   `+84 987 654 321` được coi là một số. Số máy lẻ (vd `1099`) giữ nguyên.

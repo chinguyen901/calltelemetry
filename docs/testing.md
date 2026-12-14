@@ -26,7 +26,12 @@ Toàn bộ test của dự án chia làm 4 tầng. Mỗi tầng chạy bằng m�
 
 **E2E:**
 - `pnpm build` dashboard.
-- Playwright mở Chromium vào `dashboard-api -demo -static dist` (port 18090) và kiểm tra 4 kịch bản.
+- Playwright mở Chromium và chạy 2 project:
+  - `demo`: `dashboard-api -demo -static dist` (port 18090), 4 kịch bản.
+  - `telemetry`: một `dashboard-api` thứ hai (port 18091) ghép với `call-telemetry-backend` thật
+    (port 19070). Backend chạy không Redis, không PostgreSQL, file lưu trong một thư mục tạm mới mỗi
+    lần chạy ([e2e/start-telemetry-backend.mjs](../dashboard/e2e/start-telemetry-backend.mjs)). Có 2
+    kịch bản.
 
 **Hiệu năng:**
 - k6 bắn 100 cuộc gọi/giây trong 1 phút vào backend thật (chạy trong container, dùng Redis thật).
@@ -41,14 +46,14 @@ Chạy test tích hợp bằng database của mình thay vì compose: đặt cá
 - `CALLTELEMETRY_CONSOLE_TEST_DATABASE_URL`
 - `CALLTELEMETRY_TEST_REDIS_URL`
 
-## Kết quả lần chạy đầy đủ gần nhất (2026-12-14, F1)
+## Kết quả lần chạy đầy đủ gần nhất (2026-12-14, F2)
 
 | Tầng | Kết quả |
 | --- | --- |
-| Unit | 25 package pass; coverage toàn dự án 47,0% (tính cả `cmd/*` chưa có test) |
-| Integration (`-race`) | 25 package pass, **220 test và subtest pass, 0 skip** |
-| E2E | 4/4 pass trên Chromium |
-| Hiệu năng | p95 `POST /v1/events/start` = 1,14 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-14-f1-concurrent-checks.md)) |
+| Unit | 27 package pass; coverage toàn dự án 48,3% (tính cả `cmd/*` chưa có test) |
+| Integration (`-race`) | 27 package pass, **231 test và subtest pass, 0 skip** |
+| E2E | 6/6 pass trên Chromium (4 demo + 2 telemetry) |
+| Hiệu năng | p95 `POST /v1/events/start` = 1,20 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-14-f2-check-modes.md)) |
 
 ## Mục đích từng test
 
@@ -126,6 +131,14 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | `TestRunRecoversPanic` | U | Check panic → `failed`, không sập backend. |
 | `TestParse` / `TestSplitSeparatesCommaJoinedHops` / `TestHopAddress` | U | Đọc một hop Via (transport, host, port, branch, received, IPv6 trong ngoặc vuông); tách nhiều hop trên một dòng. |
 | `TestAnalyze` | U | 11 trường hợp check Via, gồm cả dạng Asterisk chuyển sang (PJSIP gắn `received=` vào hop mới nhất, nên chỉ so sent-by), NAT, hostname, quá số hop. |
+| `TestCheckModeOffSkipsTheCheck` | U | F2: check `off` không chạy. Số trong blacklist không bị tra cứu; 2 check Redis tắt thì quyết định ra ngay dù Redis giả đang treo (timeout 5 giây), tức là không hề gọi Redis. Tắt cả 8 check vẫn ra `allow`. |
+| `TestCheckModeMonitorRecordsWithoutScoring` | U | F2: check `monitor` vẫn ghi finding (gắn `mode: monitor`) nhưng 0 điểm, `allow`; verdict và `analysis` có `monitor_score` 100 / `monitor_decision` `warning`. Đổi về `enforce` có tác dụng ngay ở cuộc gọi sau, và finding enforce giữ nguyên dạng JSON cũ. |
+| `TestCheckModeDuration` | U | F2: check `duration` lúc kết thúc cuộc gọi theo đủ 3 chế độ; `checks.duration` là `match`/`clear`/`off`. |
+| `TestCheckModeAPI` | U | F2: `GET /v1/check-modes` liệt kê đủ 9 check; `PUT` trả 200/400/404/415 đúng trường hợp; lưu lỗi trả 503 và không đổi chế độ. |
+| `TestRegistryDefaultsAndOverrides` / `TestRegistryKeepsModeWhenSaveFails` | U | Package `modes`: mặc định từ cấu hình, check lạ coi là `enforce`, registry nil enforce hết; lưu lỗi thì không áp dụng. |
+| `TestFileStoreSurvivesRestart` / `modes.TestParse` | U | Lựa chọn lưu trong file thắng giá trị mặc định sau restart; bỏ qua check đã bị xoá hoặc giá trị lạ; file hỏng thì không khởi động. |
+| `TestWriteReplacesAtomically` | U | Package `jsonfile`: 50 lần ghi đè liên tiếp đều trọn vẹn, không để lại file tạm. |
+| `TestLoadConfigCheckModes` | U | `checks.modes` đọc đúng; `check-modes.json` mặc định nằm cạnh file cấu hình; từ chối tên check hoặc chế độ lạ. |
 | `TestLoadConfigChecksAndVia` | U | Mặc định của `checks`/`via`; từ chối ngân sách > 1500 ms hoặc < 10 ms, timeout lớn hơn ngân sách, tên check lạ, `max_hops` ngoài 1–20. |
 | `TestEngineHandleStartFlagsBlacklistedNumberAsWarning` | U | Số trong blacklist xác nhận → `warning`. |
 | `TestEngineHandleStartClearCallIsAllow` | U | Cuộc gọi sạch → `allow`. |
@@ -152,7 +165,7 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | `TestWithoutRedis` | U | Không có Redis thì rate limit báo lỗi (check thành `unavailable`), không giả vờ đếm 0. |
 | `TestLimiterCountsAgainstRedis` | I | Bộ đếm theo số gọi và theo IP độc lập; cùng Call-ID chỉ đếm một lần. |
 | `TestInstanceGuardCountsDistinctCallers` | I | Một thiết bị (`+sip.instance`) dùng nhiều số gọi bị đếm theo số **khác nhau**. |
-| `TestScreeningStorage` | I | Lưu blacklist/feed trên PostgreSQL thật: import 130.000 mạng, import hỏng giữ bản cũ, tách tenant, xóa sạch. |
+| `TestScreeningStorage` | I | Lưu blacklist/feed trên PostgreSQL thật: import 130.000 mạng, import hỏng giữ bản cũ, tách tenant, xóa sạch. Từ F2: chế độ check theo tenant (migration 007), lưu đè được, database từ chối chế độ lạ. |
 
 ### Cầu nối AGI (cmd/asterisk-agi)
 
@@ -170,12 +183,13 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | Test | Loại | Kiểm tra gì |
 | --- | --- | --- |
 | `TestHandlerAcceptsOnlyLocalOrAllowedHosts` | U | Chống DNS rebinding: chỉ nhận Host loopback hoặc host được cho phép. |
-| `TestRolesLimitAccess` / `TestIngestNeedsItsToken` / `TestSessionsEnd` / `TestSignInLimitsFailures` / `TestChangesAreLoggedWithoutPasswords` | U | Phân quyền viewer/operator/admin, token nhận báo cáo, đăng xuất, giới hạn đăng nhập sai, nhật ký thay đổi không chứa mật khẩu. |
+| `TestRolesLimitAccess` / `TestIngestNeedsItsToken` / `TestSessionsEnd` / `TestSignInLimitsFailures` / `TestChangesAreLoggedWithoutPasswords` | U | Phân quyền viewer/operator/admin (từ F2: xem `check-modes` cần viewer, đổi cần operator), token nhận báo cáo, đăng xuất, giới hạn đăng nhập sai, nhật ký thay đổi không chứa mật khẩu. |
 | `TestTelemetryStore*` (3 test) | U | Bộ đệm vòng cuộc gọi: từ chối dữ liệu thiếu, mới nhất trước, giới hạn số lượng. |
 | `TestEnvOrAndSplitHosts` | U | Đọc biến môi trường `DASHBOARD_BIND` / `DASHBOARD_ALLOW_HOST`. |
 | `TestStaticDashboard` | U | `/api/` đi vào API, file build có cache dài, route của SPA trả `index.html`, chặn `..`. |
 | `TestConsoleStorage` | I | Tài khoản và lịch sử cuộc gọi trên PostgreSQL thật, chỉ dùng quyền mà migration cấp. |
-| `e2e/smoke.spec.ts` (Playwright, 4 test) | E2E | Trang Overview kết nối API và có dữ liệu; mở được mọi trang từ sidebar; tìm kiếm Evaluations báo "không có kết quả"; mở thẳng URL `/telemetry` từ server. Test nào cũng fail nếu trang có lỗi JavaScript chưa bắt. |
+| `e2e/smoke.spec.ts` (Playwright, 4 test) | E2E | Trang Overview kết nối API và có dữ liệu; mở được mọi trang từ sidebar; tìm kiếm Evaluations báo "không có kết quả"; mở thẳng URL `/telemetry` từ server. Test nào (cả 2 file) cũng fail nếu trang có lỗi JavaScript chưa bắt. |
+| `e2e/telemetry.spec.ts` (Playwright, 2 test) | E2E | F2, với backend thật: panel "Check modes" có 9 check và đúng cột Default; thẻ check hiện Enforce/Mixed/Off; chọn `Off` trên UI được lưu ở backend. Số trong blacklist khi check đang monitor ra `allow`, 0 điểm, `monitor_decision: warning`, và cửa sổ chi tiết trên trang Telemetry hiện "With monitored checks enforced: warning". |
 
 ## Chưa có test
 

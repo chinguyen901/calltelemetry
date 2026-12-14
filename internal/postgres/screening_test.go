@@ -12,6 +12,7 @@ import (
 	"calltelemetry/internal/postgres"
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/modes"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -27,7 +28,7 @@ func TestScreeningStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer setup.Close(context.Background())
-	for _, name := range []string{"001_evaluation.sql", "005_screening.sql"} {
+	for _, name := range []string{"001_evaluation.sql", "005_screening.sql", "007_check_modes.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		if err != nil {
 			t.Fatal(err)
@@ -128,5 +129,22 @@ func TestScreeningStorage(t *testing.T) {
 	if err := setup.QueryRow(ctx, `select (select count(*) from calltelemetry.screening_feed_entries),
 		(select count(*) from calltelemetry.screening_feed_events)`).Scan(&entries, &events); err != nil || entries != 0 || events != 3 {
 		t.Fatalf("after removal: entries %d, events %d, %v", entries, events, err)
+	}
+
+	// Check modes are per tenant and an update replaces the saved mode.
+	if err := screening.SaveMode(ctx, "via", modes.Monitor); err != nil {
+		t.Fatal(err)
+	}
+	if err := screening.SaveMode(ctx, "via", modes.Off); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := screening.LoadModes(ctx); err != nil || len(saved) != 1 || saved["via"] != modes.Off {
+		t.Fatalf("saved modes = %v, %v", saved, err)
+	}
+	if saved, err := other.LoadModes(ctx); err != nil || len(saved) != 0 {
+		t.Fatalf("other tenant's modes = %v, %v", saved, err)
+	}
+	if err := screening.SaveMode(ctx, "via", "loud"); err == nil {
+		t.Fatal("the database must reject an unknown mode")
 	}
 }

@@ -8,11 +8,12 @@ import (
 
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
+	"calltelemetry/internal/telemetrybackend/modes"
 	"github.com/jackc/pgx/v5"
 )
 
 // Screening stores call-telemetry-backend's lists and third-party feeds for
-// one tenant. It implements lists.EntryStore and feeds.Store.
+// one tenant. It implements lists.EntryStore, feeds.Store and modes.Store.
 type Screening struct {
 	store  *Store
 	tenant string
@@ -183,5 +184,33 @@ func (s *Screening) recordFeedEvent(ctx context.Context, tx pgx.Tx, event feeds.
 		values ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		s.tenant, event.FeedID, string(event.Operation), event.Error,
 		event.Accepted, event.Rejected, event.Added, event.Removed)
+	return err
+}
+
+// LoadModes returns the tenant's saved check modes. It implements
+// modes.Store.
+func (s *Screening) LoadModes(ctx context.Context) (map[string]modes.Mode, error) {
+	rows, err := s.store.pool.Query(ctx,
+		"select check_name, mode from calltelemetry.screening_check_modes where tenant_id = $1", s.tenant)
+	if err != nil {
+		return nil, err
+	}
+	saved := map[string]modes.Mode{}
+	for rows.Next() {
+		var check, mode string
+		if err := rows.Scan(&check, &mode); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		saved[check] = modes.Mode(mode)
+	}
+	return saved, rows.Err()
+}
+
+func (s *Screening) SaveMode(ctx context.Context, check string, mode modes.Mode) error {
+	_, err := s.store.pool.Exec(ctx, `
+		insert into calltelemetry.screening_check_modes (tenant_id, check_name, mode) values ($1, $2, $3)
+		on conflict (tenant_id, check_name) do update set mode = excluded.mode, updated_at = now()`,
+		s.tenant, check, string(mode))
 	return err
 }

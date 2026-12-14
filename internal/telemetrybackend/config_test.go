@@ -89,3 +89,27 @@ func TestLoadConfigChecksAndVia(t *testing.T) {
 		}
 	}
 }
+
+// F2 settings: default modes by check name, and a modes file next to the
+// configuration unless one is named.
+func TestLoadConfigCheckModes(t *testing.T) {
+	path := writeConfig(t, `{"checks":{"modes":{"via":"monitor","duration":"off"}}}`)
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Checks.Modes["via"] != "monitor" || config.Checks.Modes["duration"] != "off" {
+		t.Fatalf("modes = %v", config.Checks.Modes)
+	}
+	if config.Checks.ModesFile != filepath.Join(filepath.Dir(path), "check-modes.json") {
+		t.Fatalf("modes file = %s", config.Checks.ModesFile)
+	}
+	for _, bad := range []string{
+		`{"checks":{"modes":{"no_such_check":"off"}}}`,
+		`{"checks":{"modes":{"via":"shadow"}}}`,
+	} {
+		if _, err := LoadConfig(writeConfig(t, bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
