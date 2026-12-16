@@ -13,7 +13,7 @@ test('check modes are listed with their defaults and shown on the check cards', 
   await setMode(request, 'via', 'enforce')
   await page.goto('/features')
   const panel = page.getByRole('region', { name: 'Check modes' })
-  await expect(panel.locator('tbody tr')).toHaveCount(9)
+  await expect(panel.locator('tbody tr')).toHaveCount(8)
   // attestation defaults to monitor in this backend's configuration.
   await expect(panel.getByRole('row', { name: /Attestation/ }).getByRole('cell').last()).toHaveText('Monitor')
   const card = (name: string) => page.locator('.feature-grid li', { hasText: name }).locator('.badge')
@@ -49,4 +49,48 @@ test('a monitored check records its finding without changing the decision', asyn
   await expect(dialog.locator('.monitor-result')).toContainText('With monitored checks enforced')
   await expect(dialog.locator('.monitor-result .badge')).toHaveText('warning')
   await setMode(request, 'number_blacklist', 'enforce')
+})
+
+test('an operator adds a call rate rule and the next calls are counted by it', async ({ page, request }) => {
+  page.on('dialog', (dialog) => void dialog.accept())
+  await page.goto('/features')
+  const panel = page.getByRole('region', { name: 'Call rate rules' })
+  await expect(panel.locator('tbody tr')).toHaveCount(3)
+  await expect(page.getByText('From the configuration file.')).toBeVisible()
+  await expect(panel.getByText('INSTANCE_MULTIPLE_CALLERS')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  const editor = page.getByRole('dialog', { name: 'Add call rate rule' })
+  await editor.getByLabel('Name').fill('Calls to one number')
+  await editor.getByLabel('Finding code').fill('calls_to_one_number')
+  await editor.getByLabel('Group calls by').selectOption('called')
+  await editor.getByLabel('Flag above').fill('1')
+  await editor.getByLabel('Points').fill('30')
+  await editor.getByRole('button', { name: 'Save rule' }).click()
+  await expect(editor).toBeHidden()
+  await expect(panel.locator('tbody tr')).toHaveCount(4)
+  await expect(panel.getByRole('row', { name: /CALLS_TO_ONE_NUMBER/ })).toContainText('Calls per called number')
+  await expect(page.getByText(/Edited on the dashboard/)).toBeVisible()
+
+  const called = `0${Date.now()}`.slice(0, 10)
+  const verdicts = []
+  for (const id of ['a', 'b']) {
+    const start = await request.post(`${backend}/v1/events/start`, {
+      data: { call_id: `rate-${id}-${Date.now()}`, trunk: 'e2e', caller: `+8490${id === 'a' ? 1 : 2}000000`, called, source_ip: '192.0.2.20', verstat: 'TN-Validation-Passed' },
+    })
+    verdicts.push(await start.json())
+  }
+  expect(verdicts[0].checks.call_rate).toBe('clear')
+  expect(verdicts[1].findings).toEqual([expect.objectContaining({ code: 'CALLS_TO_ONE_NUMBER', points: 30 })])
+  expect(verdicts[1].score).toBe(30)
+
+  await panel.getByRole('combobox', { name: 'Mode of CALLS_TO_ONE_NUMBER' }).selectOption('monitor')
+  await expect(panel.getByRole('combobox', { name: 'Mode of CALLS_TO_ONE_NUMBER' })).toHaveValue('monitor')
+  const saved = await (await request.get(`${backend}/v1/rate-rules`)).json()
+  expect(saved).toMatchObject({ saved: true, counter: 'memory' })
+  expect(saved.rules.find((rule: { code: string }) => rule.code === 'CALLS_TO_ONE_NUMBER').mode).toBe('monitor')
+
+  await page.getByRole('button', { name: 'Use the configuration’s rules' }).click()
+  await expect(panel.locator('tbody tr')).toHaveCount(3)
+  await expect(page.getByText('From the configuration file.')).toBeVisible()
 })

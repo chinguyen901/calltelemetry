@@ -1,7 +1,7 @@
 # 0004. F2 — Chế độ Off / Monitor / Enforce cho từng check
 
 - **Trạng thái:** Hoàn tất
-- **Commit:** <hash, điền khi commit>
+- **Commit:** 40b9d76
 - **Ngày:** 2026-12-14
 
 ## Mục tiêu

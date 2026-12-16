@@ -53,3 +53,4 @@ RATE=300 DURATION=2m bash scripts/perf.sh
 | 2026-12-14 | [Baseline đường cuộc gọi](2026-12-14-call-path-baseline.md) | 1,13 ms |
 | 2026-12-14 | [F1: check chạy song song](2026-12-14-f1-concurrent-checks.md) | 1,14 ms |
 | 2026-12-14 | [F2: chế độ Off / Monitor / Enforce](2026-12-14-f2-check-modes.md) | 1,20 ms |
+| 2026-12-15 | [F3: rule call rate tổng quát](2026-12-15-f3-call-rate-rules.md) | 0,99 ms |

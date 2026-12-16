@@ -39,7 +39,7 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
         "checks": {
           "number_blacklist": "clear", "ip_blacklist": "clear", "verstat": "passed",
           "user_agent": "clear", "attestation": "missing", "call_rate": "clear",
-          "device_instance": "not_applicable", "via": "clear"
+          "via": "clear"
         },
         "findings": null,
         "reputation_score": 0,
@@ -102,8 +102,7 @@ per call** (once at call start, once at hangup; see [Notes](#notes) for how to t
 | `verstat` | `passed` \| `failed` \| `no_validation` \| `missing` | Classified from the raw verstat string. |
 | `user_agent` | `clear` \| `match` | Matched a configured suspicious-UA pattern. |
 | `attestation` | `full` \| `partial` \| `gateway` \| `missing` | STIR/SHAKEN attestation level: A/B/C/none. |
-| `call_rate` | `clear` \| `match` \| `unavailable` | `unavailable` = the rate-limit store (Redis) couldn't be reached — check skipped, not failed. |
-| `device_instance` | `clear` \| `match` \| `not_applicable` \| `unavailable` | `not_applicable` = no `sip_instance` on this call. |
+| `call_rate` | `clear` \| `match` \| `not_applicable` \| `unavailable` | Applies every call rate rule (see below). `not_applicable` = the call has none of the fields the rules count by; `unavailable` = the counter (Redis) couldn't be reached — check skipped, not failed. Before rate rules, `device_instance` was a separate check; it is now the `INSTANCE_MULTIPLE_CALLERS` rule. |
 
 ### `analysis.findings` — array, or `null`/absent if nothing fired
 
@@ -119,11 +118,12 @@ their point weight toward `reputation_score`:
 | `VERSTAT_FAILED` | 40 | `checks.verstat = failed` |
 | `VERSTAT_MISSING` | 15 | `checks.verstat = missing` |
 | `SUSPICIOUS_USER_AGENT` | 20 | `checks.user_agent = match` |
-| `CALLER_RATE_HIGH` | 20 | too many calls from this caller number in the configured window |
-| `SOURCE_IP_RATE_HIGH` | 20 | too many calls from this source IP in the configured window |
+| `CALLER_RATE_HIGH` | 20 | default rate rule: more than 10 calls from this caller number in 60 s |
+| `SOURCE_IP_RATE_HIGH` | 20 | default rate rule: more than 30 calls from this source IP in 60 s |
 | `ABNORMAL_DURATION` | 10 | call shorter (or longer) than the configured bounds — **only ever appears in the "end" report**, since duration isn't known until hangup |
 | `ATTESTATION_GATEWAY` | 15 | `checks.attestation = gateway` |
-| `INSTANCE_MULTIPLE_CALLERS` | 25 | one device (`sip_instance`) used too many distinct caller numbers in the window |
+| `INSTANCE_MULTIPLE_CALLERS` | 25 | default rate rule: one device (`sip_instance`) used more than 3 distinct caller numbers in 60 s |
+| *(rule's `code`)* | rule's `points` | any call rate rule an operator added; `detail` is `<rule name>: <count> in <window>s, limit <threshold>` |
 | `VIA_MALFORMED` | 10 | a Via hop is not `SIP/2.0/<transport> <host>[:port]` or has no `branch` |
 | `VIA_TOO_MANY_HOPS` | 10 | more Via hops than `via.max_hops` (default 5) |
 | `VIA_SOURCE_MISMATCH` | 10 | the newest Via names a public IP other than the packet's source (private/loopback/hostnames are skipped: NAT) |
@@ -131,6 +131,24 @@ their point weight toward `reputation_score`:
 | `CHECK_INCOMPLETE` | 0 | a check timed out or failed (`detail` is e.g. `call_rate timeout`); shown, never scored |
 
 A single call can carry multiple findings at once (points sum, capped at 100).
+
+### Call rate rules
+
+The `call_rate` check applies a list of rules. Each counts calls — or distinct values of a second
+field — sharing one value of a field (`caller`, `called`, `source_ip`, `sip_instance`,
+`user_agent`) within a sliding window, and flags the call that takes the count over `threshold`:
+
+```json
+{ "code": "WANGIRI_SCAN", "name": "Numbers dialled by one caller", "dimension": "caller",
+  "distinct": "called", "window_seconds": 300, "threshold": 20, "points": 35, "mode": "enforce" }
+```
+
+Numbers are counted in international form (`default_country_code`). The defaults are the three rules
+above, built from `rate_limit`/`instance_fraud` unless `rate_rules` is set in `backend.config.json`.
+Operators edit the list on "Features & rules" (or `GET`/`PUT`/`DELETE /v1/rate-rules`); a saved list
+replaces the configured one until it is reset. Each rule has its own off/monitor/enforce mode. The
+counts live in Redis, or in the backend's memory when `redis_address` is empty
+(`rate_limit.counter` chooses explicitly).
 
 ### Check modes (off / monitor / enforce)
 

@@ -2,10 +2,13 @@ package telemetrybackend
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"time"
 
+	"calltelemetry/internal/telemetrybackend/lists"
 	"calltelemetry/internal/telemetrybackend/modes"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"calltelemetry/internal/telemetrybackend/runner"
 	"calltelemetry/internal/telemetrybackend/verstat"
 )
@@ -18,8 +21,9 @@ const (
 	CheckAttestation     = "attestation"
 	CheckUserAgent       = "user_agent"
 	CheckVia             = "via"
-	CheckCallRate        = "call_rate"
-	CheckDeviceInstance  = "device_instance"
+	// CheckCallRate applies every rate rule (ratelimit.Rule), including the
+	// one that used to be the separate device_instance check.
+	CheckCallRate = "call_rate"
 	// CheckDuration runs at call end, not with the start-of-call checks.
 	CheckDuration = "duration"
 )
@@ -27,7 +31,7 @@ const (
 // CheckNames lists every start-of-call check in the order they are reported.
 var CheckNames = []string{
 	CheckNumberBlacklist, CheckIPBlacklist, CheckVerstat, CheckAttestation,
-	CheckUserAgent, CheckVia, CheckCallRate, CheckDeviceInstance,
+	CheckUserAgent, CheckVia, CheckCallRate,
 }
 
 // ModeCheckNames lists every check that has an off/monitor/enforce mode:
@@ -127,45 +131,53 @@ func (e *Engine) startChecks(event StartEvent, verstatRaw string, names []string
 			}
 			return result("clear")
 		},
-		CheckVia: func(context.Context) outcome { return e.checkVia(event.Via, source) },
-		CheckCallRate: func(ctx context.Context) outcome {
-			callerCount, ipCount, err := e.Limiter.Counts(ctx, event.Caller, event.SourceIP, event.CallID)
-			if err != nil {
-				e.Logger.Warn("call rate check unavailable", "error", err)
-				return result("unavailable")
-			}
-			var findings []Finding
-			if e.Limiter.CallerLimit > 0 && callerCount > int64(e.Limiter.CallerLimit) {
-				findings = append(findings, Finding{Code: "CALLER_RATE_HIGH"})
-			}
-			if e.Limiter.IPLimit > 0 && ipCount > int64(e.Limiter.IPLimit) {
-				findings = append(findings, Finding{Code: "SOURCE_IP_RATE_HIGH"})
-			}
-			if findings != nil {
-				return result("match", findings...)
-			}
-			return result("clear")
-		},
-		CheckDeviceInstance: func(ctx context.Context) outcome {
-			if event.SipInstance == "" {
-				return result("not_applicable")
-			}
-			callers, err := e.Instances.Count(ctx, event.SipInstance, event.Caller)
-			if err != nil {
-				e.Logger.Warn("device instance check unavailable", "error", err)
-				return result("unavailable")
-			}
-			if e.Instances.DistinctCallerLimit > 0 && callers > int64(e.Instances.DistinctCallerLimit) {
-				return result("match", Finding{Code: "INSTANCE_MULTIPLE_CALLERS"})
-			}
-			return result("clear")
-		},
+		CheckVia:      func(context.Context) outcome { return e.checkVia(event.Via, source) },
+		CheckCallRate: func(ctx context.Context) outcome { return e.checkCallRate(ctx, event) },
 	}
 	checks := make([]runner.Check[Finding], 0, len(names))
 	for _, name := range names {
 		checks = append(checks, runner.Check[Finding]{Name: name, Timeout: e.Timeouts.forCheck(name), Run: run[name]})
 	}
 	return checks
+}
+
+// checkCallRate counts the call against every rate rule. Each rule that
+// goes over its threshold adds a finding with the rule's own code and
+// points; a monitored rule's finding is tagged and scores nothing.
+func (e *Engine) checkCallRate(ctx context.Context, event StartEvent) outcome {
+	rules, _ := e.RateRules.Rules()
+	call := ratelimit.Call{
+		CallID:      event.CallID,
+		Caller:      lists.NormalizeNumber(event.Caller, e.CountryCode),
+		Called:      lists.NormalizeNumber(event.Called, e.CountryCode),
+		SourceIP:    event.SourceIP,
+		SipInstance: event.SipInstance,
+		UserAgent:   event.UserAgent,
+	}
+	matches, applied, err := ratelimit.Evaluate(ctx, e.Counter, rules, call, time.Now())
+	switch {
+	case err != nil:
+		e.Logger.Warn("call rate check unavailable", "error", err)
+		return result("unavailable")
+	case !applied:
+		return result("not_applicable")
+	case len(matches) == 0:
+		return result("clear")
+	}
+	findings := make([]Finding, 0, len(matches))
+	for _, match := range matches {
+		rule := match.Rule
+		finding := Finding{
+			Code:   rule.Code,
+			Detail: fmt.Sprintf("%s: %d in %ds, limit %d", rule.Name, match.Count, rule.WindowSeconds, rule.Threshold),
+			Points: rule.Points,
+		}
+		if rule.Mode == modes.Monitor {
+			finding.Mode = modes.Monitor
+		}
+		findings = append(findings, finding)
+	}
+	return result("match", findings...)
 }
 
 // checkVia runs the Via header analysis and looks up every hop other than

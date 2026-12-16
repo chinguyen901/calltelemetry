@@ -32,13 +32,11 @@ var blacklistedCall = StartEvent{
 func TestCheckModeOffSkipsTheCheck(t *testing.T) {
 	engine := newTestEngine(t)
 	client := hangingRedis(t)
-	engine.Limiter = ratelimit.Limiter{Client: client, WindowMillis: 60_000, CallerLimit: 10, IPLimit: 30}
-	engine.Instances = ratelimit.InstanceGuard{Client: client, WindowMillis: 60_000, DistinctCallerLimit: 3}
+	engine.Counter = ratelimit.RedisCounter{Client: client}
 	// Long enough that any Redis call would be unmistakable, even on a busy machine.
 	engine.Timeouts = Timeouts{Budget: 5 * time.Second, Default: 5 * time.Second}
 	setMode(t, engine, CheckNumberBlacklist, modes.Off)
 	setMode(t, engine, CheckCallRate, modes.Off)
-	setMode(t, engine, CheckDeviceInstance, modes.Off)
 
 	started := time.Now()
 	event := blacklistedCall
@@ -50,7 +48,7 @@ func TestCheckModeOffSkipsTheCheck(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("off Redis checks still waited %v", elapsed)
 	}
-	for _, name := range []string{CheckNumberBlacklist, CheckCallRate, CheckDeviceInstance} {
+	for _, name := range []string{CheckNumberBlacklist, CheckCallRate} {
 		if verdict.Checks[name] != "off" {
 			t.Fatalf("checks %v, want %s off", verdict.Checks, name)
 		}

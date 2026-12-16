@@ -42,7 +42,8 @@ curl "http://127.0.0.1:8090/api/dashboard/telemetry?limit=200"
 | 9 | Device instance fraud | Cùng 1 thiết bị (`+sip.instance`) gọi với quá `instance_fraud.distinct_caller_limit` (mặc định 3) số khác nhau trong 60s | `INSTANCE_MULTIPLE_CALLERS` | #7 |
 | 10 | Via headers | Hop Via mới nhất ghi 1 IP public khác IP gửi thật; quá `via.max_hops` (mặc định 5) hop; hop sai cú pháp/thiếu `branch`; hop cũ hơn nằm trong blacklist | `VIA_SOURCE_MISMATCH`, `VIA_TOO_MANY_HOPS`, `VIA_MALFORMED`, `VIA_HOP_BLACKLIST_MATCH` | #8b |
 
-Ngưỡng cụ thể (có thể đổi trong `backend.config.json`): `rate_limit`, `instance_fraud`,
+Kịch bản 6, 7 và 9 dùng 3 rule call rate mặc định. Từ F3, các rule này sửa được trên trang
+"Features & rules" (panel "Call rate rules"), không cần restart. Ngưỡng cụ thể (có thể đổi trong `backend.config.json`): `rate_limit`, `instance_fraud` (hoặc `rate_rules`),
 `duration`, `scoring.verify_at`/`warning_at` (điểm để quyết định `allow`/`verify`/`warning`).
 
 Script còn có 2 kịch bản phụ không phải "check lỗi" mà là minh hoạ: #8 (Via-chain 2 hop hợp lệ,

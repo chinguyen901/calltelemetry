@@ -25,6 +25,7 @@ nhật file cũ (mục **Lịch sử**) thay vì tạo file mới.
 | [0002](features/0002-foundation-testing.md) | F0 Nền tảng: test đầy đủ, CI, changelog, e2e, đo hiệu năng | Hoàn tất |
 | [0003](features/0003-concurrent-checks-and-via.md) | F1 Engine đánh giá: check song song có timeout, check Via | Hoàn tất |
 | [0004](features/0004-check-modes.md) | F2 Chế độ Off / Monitor / Enforce cho từng check | Hoàn tất |
+| [0005](features/0005-call-rate-rules.md) | F3 Rule call rate tổng quát, sửa trên dashboard, bộ đếm Redis hoặc in-memory | Hoàn tất |
 
 ### Kiến trúc
 

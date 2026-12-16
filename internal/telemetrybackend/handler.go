@@ -33,15 +33,21 @@ const (
 // Engine runs the configured checks for one call and reports verdicts to
 // the dashboard. It is the composition root for the backend's detectors.
 type Engine struct {
-	Blacklist  *lists.Blacklist
-	Limiter    ratelimit.Limiter
-	Instances  ratelimit.InstanceGuard
-	UserAgents useragent.Matcher
-	Duration   duration.Policy
-	VerifyAt   int
-	WarningAt  int
-	Dashboard  *reporting.Client
-	Logger     *slog.Logger
+	Blacklist *lists.Blacklist
+	// Counter keeps the rate rules' sliding windows, in Redis or in memory.
+	Counter ratelimit.Counter
+	// RateRules is the call_rate check's rules. NewEngine starts with the
+	// three default rules, kept in memory.
+	RateRules *ratelimit.RuleSet
+	// CountryCode normalizes caller and called numbers before counting,
+	// like the blacklist does.
+	CountryCode string
+	UserAgents  useragent.Matcher
+	Duration    duration.Policy
+	VerifyAt    int
+	WarningAt   int
+	Dashboard   *reporting.Client
+	Logger      *slog.Logger
 	// Via is the Via header check's policy.
 	Via via.Policy
 	// Timeouts bounds the start-of-call checks; see DefaultTimeouts.
@@ -61,13 +67,14 @@ type pendingCall struct {
 	expiresAt time.Time
 }
 
-func NewEngine(blacklist *lists.Blacklist, limiter ratelimit.Limiter, instances ratelimit.InstanceGuard, userAgents useragent.Matcher,
+func NewEngine(blacklist *lists.Blacklist, counter ratelimit.Counter, userAgents useragent.Matcher,
 	durationPolicy duration.Policy, verifyAt, warningAt int, dashboard *reporting.Client, logger *slog.Logger) *Engine {
-	// An in-memory store never fails to load.
+	// In-memory stores never fail to load, and the default rules are valid.
 	registry, _ := modes.NewRegistry(context.Background(), ModeCheckNames, nil, modes.NewFileStore(""))
+	rules, _ := ratelimit.NewRuleSet(context.Background(), DefaultRateRules(), ratelimit.NewFileStore(""), ReservedCode)
 	return &Engine{
-		Modes:     registry,
-		Blacklist: blacklist, Limiter: limiter, Instances: instances, UserAgents: userAgents, Duration: durationPolicy,
+		Modes: registry, RateRules: rules,
+		Blacklist: blacklist, Counter: counter, UserAgents: userAgents, Duration: durationPolicy,
 		VerifyAt: verifyAt, WarningAt: warningAt,
 		Dashboard: dashboard, Logger: logger,
 		Via: via.Policy{MaxHops: DefaultMaxViaHops}, Timeouts: DefaultTimeouts,
@@ -189,17 +196,16 @@ func (e *Engine) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeTelemetryJSON(w, http.StatusOK, map[string]string{
-			"status": "ok",
-			"redis":  e.Limiter.Ping(r.Context()),
+			"status":       "ok",
+			"redis":        e.Counter.State(r.Context()),
+			"rate_counter": e.Counter.Kind(),
 		})
 	})
 	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, _ *http.Request) {
 		var summary ConfigSummary
-		summary.RateLimit.WindowSeconds = int(e.Limiter.WindowMillis / 1000)
-		summary.RateLimit.CallerLimit = e.Limiter.CallerLimit
-		summary.RateLimit.IPLimit = e.Limiter.IPLimit
-		summary.InstanceFraud.WindowSeconds = int(e.Instances.WindowMillis / 1000)
-		summary.InstanceFraud.DistinctCallerLimit = e.Instances.DistinctCallerLimit
+		rules, _ := e.RateRules.Rules()
+		summary.RateLimit.Counter = e.Counter.Kind()
+		summary.RateLimit.Rules = len(rules)
 		summary.Scoring.VerifyAt = e.VerifyAt
 		summary.Scoring.WarningAt = e.WarningAt
 		summary.Duration.MinSeconds = e.Duration.MinSeconds
@@ -294,6 +300,7 @@ func (e *Engine) Handler() http.Handler {
 	})
 	e.registerListRoutes(mux)
 	e.registerModeRoutes(mux)
+	e.registerRateRuleRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)

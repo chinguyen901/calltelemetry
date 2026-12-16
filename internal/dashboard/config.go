@@ -12,15 +12,12 @@ import (
 // enough to decode it — the actual running thresholds the backend checks
 // calls against, for the dashboard's read-only "Features & rules" page.
 type BackendConfig struct {
+	// RateLimit says where the rate rules count and how many there are; the
+	// rules themselves come from the backend's /v1/rate-rules.
 	RateLimit struct {
-		WindowSeconds int `json:"window_seconds"`
-		CallerLimit   int `json:"caller_limit"`
-		IPLimit       int `json:"ip_limit"`
+		Counter string `json:"counter"`
+		Rules   int    `json:"rules"`
 	} `json:"rate_limit"`
-	InstanceFraud struct {
-		WindowSeconds       int `json:"window_seconds"`
-		DistinctCallerLimit int `json:"distinct_caller_limit"`
-	} `json:"instance_fraud"`
 	Scoring struct {
 		VerifyAt  int `json:"verify_at"`
 		WarningAt int `json:"warning_at"`

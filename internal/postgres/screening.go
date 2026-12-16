@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"time"
@@ -9,11 +11,13 @@ import (
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
 	"calltelemetry/internal/telemetrybackend/modes"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"github.com/jackc/pgx/v5"
 )
 
 // Screening stores call-telemetry-backend's lists and third-party feeds for
-// one tenant. It implements lists.EntryStore, feeds.Store and modes.Store.
+// one tenant. It implements lists.EntryStore, feeds.Store, modes.Store and
+// ratelimit.Store.
 type Screening struct {
 	store  *Store
 	tenant string
@@ -212,5 +216,43 @@ func (s *Screening) SaveMode(ctx context.Context, check string, mode modes.Mode)
 		insert into calltelemetry.screening_check_modes (tenant_id, check_name, mode) values ($1, $2, $3)
 		on conflict (tenant_id, check_name) do update set mode = excluded.mode, updated_at = now()`,
 		s.tenant, check, string(mode))
+	return err
+}
+
+// LoadRules returns the tenant's saved rate rules. It implements
+// ratelimit.Store.
+func (s *Screening) LoadRules(ctx context.Context) ([]ratelimit.Rule, bool, error) {
+	var raw []byte
+	err := s.store.pool.QueryRow(ctx,
+		"select rules from calltelemetry.screening_rate_rules where tenant_id = $1", s.tenant).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	rules := []ratelimit.Rule{}
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return nil, false, fmt.Errorf("decode saved rate rules: %w", err)
+	}
+	return rules, true, nil
+}
+
+func (s *Screening) SaveRules(ctx context.Context, rules []ratelimit.Rule) error {
+	if rules == nil {
+		rules = []ratelimit.Rule{}
+	}
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.pool.Exec(ctx, `
+		insert into calltelemetry.screening_rate_rules (tenant_id, rules) values ($1, $2)
+		on conflict (tenant_id) do update set rules = excluded.rules, updated_at = now()`, s.tenant, raw)
+	return err
+}
+
+func (s *Screening) ResetRules(ctx context.Context) error {
+	_, err := s.store.pool.Exec(ctx, "delete from calltelemetry.screening_rate_rules where tenant_id = $1", s.tenant)
 	return err
 }

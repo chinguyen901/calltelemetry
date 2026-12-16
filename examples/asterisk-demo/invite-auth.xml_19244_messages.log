@@ -1,0 +1,163 @@
+----------------------------------------------- 2026-12-16 09:58:38:415.059
+UDP message sent (749 bytes):
+
+INVITE sip:6010@11.11.7.18:5060 SIP/2.0
+Via: SIP/2.0/UDP 146.204.121.190:7603;branch=z9hG4bK-19244-1-0
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18:5060>
+Call-ID: 1-19244@146.204.121.190
+CSeq: 1 INVITE
+Contact: <sip:6002@146.204.121.190:7603>;+sip.instance="urn:uuid:00000000-0000-1000-8000-805ec0a1b2c3"
+Max-Forwards: 70
+P-Asserted-Identity: <sip:6002@146.204.121.190>
+User-Agent: sipvicious
+P-Attestation-Indicator: C
+Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
+Supported: replaces
+Content-Type: application/sdp
+Content-Length:   142
+
+v=0
+o=sipp 1 1 IN IP4 146.204.121.190
+s=Call Telemetry demo
+c=IN IP4 146.204.121.190
+t=0 0
+m=audio 6000 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+
+----------------------------------------------- 2026-12-16 09:58:38:418.059
+UDP message received [516] bytes :
+
+SIP/2.0 401 Unauthorized
+Via: SIP/2.0/UDP 146.204.121.190:7603;rport=7603;received=146.204.121.190;branch=z9hG4bK-19244-1-0
+Call-ID: 1-19244@146.204.121.190
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18>;tag=z9hG4bK-19244-1-0
+CSeq: 1 INVITE
+WWW-Authenticate: Digest realm="asterisk",nonce="1797389918/ebfdcd992fef298bdc36ca17f1e07a67",opaque="31b7fc401a115d5b",algorithm=MD5,qop="auth"
+Server: Asterisk PBX GIT-master-c2c93e0400M
+Content-Length:  0
+
+
+----------------------------------------------- 2026-12-16 09:58:38:418.059
+UDP message sent (351 bytes):
+
+ACK sip:6010@11.11.7.18:5060 SIP/2.0
+Via: SIP/2.0/UDP 146.204.121.190:7603;rport=7603;received=146.204.121.190;branch=z9hG4bK-19244-1-0
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18>;tag=z9hG4bK-19244-1-0
+Call-ID: 1-19244@146.204.121.190
+CSeq: 1 ACK
+Max-Forwards: 70
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-16 09:58:38:418.059
+UDP message sent (999 bytes):
+
+INVITE sip:6010@11.11.7.18:5060 SIP/2.0
+Via: SIP/2.0/UDP 146.204.121.190:7603;branch=z9hG4bK-19244-1-4
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18:5060>
+Call-ID: 1-19244@146.204.121.190
+CSeq: 2 INVITE
+Contact: <sip:6002@146.204.121.190:7603>;+sip.instance="urn:uuid:00000000-0000-1000-8000-805ec0a1b2c3"
+Authorization: Digest username="6002",realm="asterisk",cnonce="0",nc=00000001,qop=auth,uri="sip:11.11.7.18:5060",nonce="1797389918/ebfdcd992fef298bdc36ca17f1e07a67",response="d9c328dbf4f93a97d59e588336d6f489",algorithm=MD5,opaque="31b7fc401a115d5b"
+Max-Forwards: 70
+P-Asserted-Identity: <sip:6002@146.204.121.190>
+User-Agent: sipvicious
+P-Attestation-Indicator: C
+Allow: INVITE, ACK, CANCEL, BYE, OPTIONS
+Supported: replaces
+Content-Type: application/sdp
+Content-Length:   142
+
+v=0
+o=sipp 1 1 IN IP4 146.204.121.190
+s=Call Telemetry demo
+c=IN IP4 146.204.121.190
+t=0 0
+m=audio 6000 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+
+----------------------------------------------- 2026-12-16 09:58:38:421.059
+UDP message received [342] bytes :
+
+SIP/2.0 100 Trying
+Via: SIP/2.0/UDP 146.204.121.190:7603;rport=7603;received=146.204.121.190;branch=z9hG4bK-19244-1-4
+Call-ID: 1-19244@146.204.121.190
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18>
+CSeq: 2 INVITE
+Server: Asterisk PBX GIT-master-c2c93e0400M
+Content-Length:  0
+
+
+----------------------------------------------- 2026-12-16 09:58:38:456.059
+UDP message received [778] bytes :
+
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 146.204.121.190:7603;rport=7603;received=146.204.121.190;branch=z9hG4bK-19244-1-4
+Call-ID: 1-19244@146.204.121.190
+From: "Caller" <sip:6002@146.204.121.190>;tag=1;verstat=TN-Validation-Failed
+To: <sip:6010@11.11.7.18>;tag=804795bf-77cd-451a-9077-a43e2e8f4b09
+CSeq: 2 INVITE
+Server: Asterisk PBX GIT-master-c2c93e0400M
+Contact: <sip:103.199.7.200:5060>
+Allow: OPTIONS, REGISTER, SUBSCRIBE, NOTIFY, PUBLISH, INVITE, ACK, BYE, CANCEL, UPDATE, PRACK, INFO, MESSAGE, REFER
+Supported: 100rel, timer, replaces, norefersub
+Content-Type: application/sdp
+Content-Length:   165
+
+v=0
+o=- 1 3 IN IP4 103.199.7.200
+s=Asterisk
+c=IN IP4 103.199.7.200
+t=0 0
+m=audio 15650 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+a=ptime:20
+a=maxptime:140
+a=sendrecv
+
+----------------------------------------------- 2026-12-16 09:58:38:456.059
+UDP message sent (352 bytes):
+
+ACK sip:6010@11.11.7.18:5060 SIP/2.0
+Via: SIP/2.0/UDP 146.204.121.190:7603;branch=z9hG4bK-19244-1-9
+From: "Caller" <sip:6002@146.204.121.190>;tag=1
+To: <sip:6010@11.11.7.18:5060>;tag=804795bf-77cd-451a-9077-a43e2e8f4b09
+Call-ID: 1-19244@146.204.121.190
+CSeq: 2 ACK
+Contact: <sip:6002@146.204.121.190:7603>
+Max-Forwards: 70
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-16 09:58:38:762.059
+UDP message sent (353 bytes):
+
+BYE sip:6010@11.11.7.18:5060 SIP/2.0
+Via: SIP/2.0/UDP 146.204.121.190:7603;branch=z9hG4bK-19244-1-11
+From: "Caller" <sip:6002@146.204.121.190>;tag=1
+To: <sip:6010@11.11.7.18:5060>;tag=804795bf-77cd-451a-9077-a43e2e8f4b09
+Call-ID: 1-19244@146.204.121.190
+CSeq: 3 BYE
+Contact: <sip:6002@146.204.121.190:7603>
+Max-Forwards: 70
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-16 09:58:38:764.059
+UDP message received [348] bytes :
+
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 146.204.121.190:7603;rport=7603;received=146.204.121.190;branch=z9hG4bK-19244-1-11
+Call-ID: 1-19244@146.204.121.190
+From: "Caller" <sip:6002@146.204.121.190>;tag=1
+To: <sip:6010@11.11.7.18>;tag=804795bf-77cd-451a-9077-a43e2e8f4b09
+CSeq: 3 BYE
+Server: Asterisk PBX GIT-master-c2c93e0400M
+Content-Length:  0
+
+

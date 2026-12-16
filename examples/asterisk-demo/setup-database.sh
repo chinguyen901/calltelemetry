@@ -40,6 +40,7 @@ apply 001_evaluation.sql tenants
 apply 005_screening.sql screening_entries
 apply 006_dashboard_accounts.sql dashboard_accounts
 apply 007_check_modes.sql screening_check_modes
+apply 008_rate_rules.sql screening_rate_rules
 
 random() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 install -d -m 755 "$CONFIG_DIR"

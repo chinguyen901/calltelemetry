@@ -174,11 +174,10 @@ var points = map[string]int{
 	"VERSTAT_FAILED":            40,
 	"VERSTAT_MISSING":           15,
 	"SUSPICIOUS_USER_AGENT":     20,
-	"CALLER_RATE_HIGH":          20,
-	"SOURCE_IP_RATE_HIGH":       20,
 	"ABNORMAL_DURATION":         10,
 	"ATTESTATION_GATEWAY":       15,
-	"INSTANCE_MULTIPLE_CALLERS": 25,
+	// Rate rules (call_rate) are absent: each rule carries its own code and
+	// points, see ratelimit.Rule.
 	// Via headers are written by upstream proxies, so they weigh less than
 	// evidence about the packet's own source.
 	"VIA_MALFORMED":           10,
@@ -187,6 +186,13 @@ var points = map[string]int{
 	"VIA_HOP_BLACKLIST_MATCH": 20,
 	// CHECK_INCOMPLETE (a check timed out or failed) is deliberately absent:
 	// it is shown on the dashboard but scores 0.
+}
+
+// ReservedCode reports codes the fixed checks use, which a rate rule must
+// not reuse.
+func ReservedCode(code string) bool {
+	_, fixed := points[code]
+	return fixed || code == "CHECK_INCOMPLETE" || code == "SOURCE_IP_FEED_MATCH"
 }
 
 // score sums the points of the enforced findings, or of every finding when

@@ -31,7 +31,7 @@ Toàn bộ test của dự án chia làm 4 tầng. Mỗi tầng chạy bằng m�
   - `telemetry`: một `dashboard-api` thứ hai (port 18091) ghép với `call-telemetry-backend` thật
     (port 19070). Backend chạy không Redis, không PostgreSQL, file lưu trong một thư mục tạm mới mỗi
     lần chạy ([e2e/start-telemetry-backend.mjs](../dashboard/e2e/start-telemetry-backend.mjs)). Có 2
-    kịch bản.
+    kịch bản (từ F3: 3).
 
 **Hiệu năng:**
 - k6 bắn 100 cuộc gọi/giây trong 1 phút vào backend thật (chạy trong container, dùng Redis thật).
@@ -46,14 +46,14 @@ Chạy test tích hợp bằng database của mình thay vì compose: đặt cá
 - `CALLTELEMETRY_CONSOLE_TEST_DATABASE_URL`
 - `CALLTELEMETRY_TEST_REDIS_URL`
 
-## Kết quả lần chạy đầy đủ gần nhất (2026-12-14, F2)
+## Kết quả lần chạy đầy đủ gần nhất (2026-12-15, F3)
 
 | Tầng | Kết quả |
 | --- | --- |
-| Unit | 27 package pass; coverage toàn dự án 48,3% (tính cả `cmd/*` chưa có test) |
-| Integration (`-race`) | 27 package pass, **231 test và subtest pass, 0 skip** |
-| E2E | 6/6 pass trên Chromium (4 demo + 2 telemetry) |
-| Hiệu năng | p95 `POST /v1/events/start` = 1,20 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-14-f2-check-modes.md)) |
+| Unit | 27 package pass; coverage toàn dự án 50,4% (tính cả `cmd/*` chưa có test) |
+| Integration (`-race`) | 27 package pass, **239 test và subtest pass, 0 skip** |
+| E2E | 7/7 pass trên Chromium (4 demo + 3 telemetry) |
+| Hiệu năng | p95 `POST /v1/events/start` = 0,99 ms ở 100 cuộc gọi/giây, 0% lỗi ([chi tiết](perf/2026-12-15-f3-call-rate-rules.md)) |
 
 ## Mục đích từng test
 
@@ -139,6 +139,15 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | `TestFileStoreSurvivesRestart` / `modes.TestParse` | U | Lựa chọn lưu trong file thắng giá trị mặc định sau restart; bỏ qua check đã bị xoá hoặc giá trị lạ; file hỏng thì không khởi động. |
 | `TestWriteReplacesAtomically` | U | Package `jsonfile`: 50 lần ghi đè liên tiếp đều trọn vẹn, không để lại file tạm. |
 | `TestLoadConfigCheckModes` | U | `checks.modes` đọc đúng; `check-modes.json` mặc định nằm cạnh file cấu hình; từ chối tên check hoặc chế độ lạ. |
+| `TestDefaultRateRulesKeepTheOldChecks` | U | F3: không khai báo rule thì 3 rule mặc định cho đúng mã, điểm và `detail` như các check cũ (cuộc gọi thứ 11 từ một số → `CALLER_RATE_HIGH` 20 điểm; số thứ 4 từ một thiết bị → `INSTANCE_MULTIPLE_CALLERS` 25 điểm), giờ với bộ đếm in-memory. |
+| `TestCustomRateRules` | U | F3: rule của operator có hiệu lực ngay; `0281234567` và `+84281234567` được đếm là một số; rule monitor không tính điểm; danh sách đã lưu thay hẳn rule mặc định; cuộc gọi không có trường nào để đếm → `not_applicable`. |
+| `TestRateRuleAPI` | U | F3: `GET/PUT/DELETE /v1/rate-rules`; rule sai, mã trùng với check khác, thiếu `rules`, trường lạ → 400; lưu lỗi → 503 và không đổi gì. |
+| `TestLoadConfigRateRules` | U | F3: cấu hình cũ sinh 3 rule; `rate_rules` thay thế; không được dùng cả hai; chọn bộ đếm theo `redis_address`; `checks.modes.device_instance` báo lỗi chỉ sang rule `INSTANCE_MULTIPLE_CALLERS`. |
+| `TestValidate` / `TestLegacyRules` | U | Package `ratelimit`: 12 kiểu rule sai bị từ chối; 3 rule mặc định giữ mã, điểm, ngưỡng cũ. |
+| `TestMemoryCounterSlidingWindow` / `TestMemoryCounterBounded` | U | Bộ đếm in-memory: cùng Call-ID tính một lần, cửa sổ trượt đúng biên (giống Redis); dọn cửa sổ hết hạn; đầy thì báo lỗi thay vì xoá số đếm còn hiệu lực. |
+| `TestEvaluate` | U | 2 rule đếm cùng một thứ dùng chung bộ đếm; rule `off` và rule thiếu trường không đếm; đếm giá trị khác nhau; Redis không có client thì báo lỗi, không trả 0. |
+| `TestRuleSetAndFileStore` | U | Lưu file rồi khởi động lại vẫn còn; danh sách rỗng đã lưu không quay về mặc định; reset xoá file; file không hợp lệ chặn khởi động. |
+| `TestRedisCounterMatchesMemoryCounter` | I | Redis thật và bộ đếm memory cho cùng kết quả với 2 key có 2 cửa sổ khác nhau, trong một lần gọi. |
 | `TestLoadConfigChecksAndVia` | U | Mặc định của `checks`/`via`; từ chối ngân sách > 1500 ms hoặc < 10 ms, timeout lớn hơn ngân sách, tên check lạ, `max_hops` ngoài 1–20. |
 | `TestEngineHandleStartFlagsBlacklistedNumberAsWarning` | U | Số trong blacklist xác nhận → `warning`. |
 | `TestEngineHandleStartClearCallIsAllow` | U | Cuộc gọi sạch → `allow`. |
@@ -162,10 +171,7 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | `TestFeedPreviewHasNoEffectUntilImported` | U | Xem trước không đổi gì cho tới khi bấm import. |
 | `TestFeedImportFailureKeepsPreviousList` | U | Import hỏng giữ nguyên danh sách cũ. |
 | `TestFeedAutomaticRefresh` | U | Tự cập nhật theo lịch; từ chối bản mới mất quá nửa mục. |
-| `TestWithoutRedis` | U | Không có Redis thì rate limit báo lỗi (check thành `unavailable`), không giả vờ đếm 0. |
-| `TestLimiterCountsAgainstRedis` | I | Bộ đếm theo số gọi và theo IP độc lập; cùng Call-ID chỉ đếm một lần. |
-| `TestInstanceGuardCountsDistinctCallers` | I | Một thiết bị (`+sip.instance`) dùng nhiều số gọi bị đếm theo số **khác nhau**. |
-| `TestScreeningStorage` | I | Lưu blacklist/feed trên PostgreSQL thật: import 130.000 mạng, import hỏng giữ bản cũ, tách tenant, xóa sạch. Từ F2: chế độ check theo tenant (migration 007), lưu đè được, database từ chối chế độ lạ. |
+| `TestScreeningStorage` | I | Lưu blacklist/feed trên PostgreSQL thật: import 130.000 mạng, import hỏng giữ bản cũ, tách tenant, xóa sạch. Từ F2: chế độ check theo tenant (migration 007), lưu đè được, database từ chối chế độ lạ. Từ F3: rule call rate (migration 008) — chưa lưu, lưu đè, danh sách rỗng, tách tenant, reset. |
 
 ### Cầu nối AGI (cmd/asterisk-agi)
 
@@ -183,13 +189,13 @@ Cột **Loại**: U = unit (không cần dịch vụ ngoài), I = cần PostgreS
 | Test | Loại | Kiểm tra gì |
 | --- | --- | --- |
 | `TestHandlerAcceptsOnlyLocalOrAllowedHosts` | U | Chống DNS rebinding: chỉ nhận Host loopback hoặc host được cho phép. |
-| `TestRolesLimitAccess` / `TestIngestNeedsItsToken` / `TestSessionsEnd` / `TestSignInLimitsFailures` / `TestChangesAreLoggedWithoutPasswords` | U | Phân quyền viewer/operator/admin (từ F2: xem `check-modes` cần viewer, đổi cần operator), token nhận báo cáo, đăng xuất, giới hạn đăng nhập sai, nhật ký thay đổi không chứa mật khẩu. |
+| `TestRolesLimitAccess` / `TestIngestNeedsItsToken` / `TestSessionsEnd` / `TestSignInLimitsFailures` / `TestChangesAreLoggedWithoutPasswords` | U | Phân quyền viewer/operator/admin (từ F2/F3: xem `check-modes`/`rate-rules` cần viewer, đổi cần operator), token nhận báo cáo, đăng xuất, giới hạn đăng nhập sai, nhật ký thay đổi không chứa mật khẩu. |
 | `TestTelemetryStore*` (3 test) | U | Bộ đệm vòng cuộc gọi: từ chối dữ liệu thiếu, mới nhất trước, giới hạn số lượng. |
 | `TestEnvOrAndSplitHosts` | U | Đọc biến môi trường `DASHBOARD_BIND` / `DASHBOARD_ALLOW_HOST`. |
 | `TestStaticDashboard` | U | `/api/` đi vào API, file build có cache dài, route của SPA trả `index.html`, chặn `..`. |
 | `TestConsoleStorage` | I | Tài khoản và lịch sử cuộc gọi trên PostgreSQL thật, chỉ dùng quyền mà migration cấp. |
 | `e2e/smoke.spec.ts` (Playwright, 4 test) | E2E | Trang Overview kết nối API và có dữ liệu; mở được mọi trang từ sidebar; tìm kiếm Evaluations báo "không có kết quả"; mở thẳng URL `/telemetry` từ server. Test nào (cả 2 file) cũng fail nếu trang có lỗi JavaScript chưa bắt. |
-| `e2e/telemetry.spec.ts` (Playwright, 2 test) | E2E | F2, với backend thật: panel "Check modes" có 9 check và đúng cột Default; thẻ check hiện Enforce/Mixed/Off; chọn `Off` trên UI được lưu ở backend. Số trong blacklist khi check đang monitor ra `allow`, 0 điểm, `monitor_decision: warning`, và cửa sổ chi tiết trên trang Telemetry hiện "With monitored checks enforced: warning". |
+| `e2e/telemetry.spec.ts` (Playwright, 3 test) | E2E | F3: operator thêm rule "Calls to one number" trên UI, cuộc gọi thứ 2 tới cùng số bị cộng 30 điểm, đổi rule sang monitor được lưu ở backend, "Use the configuration's rules" đưa về 3 rule. F2, với backend thật: panel "Check modes" có 8 check và đúng cột Default; thẻ check hiện Enforce/Mixed/Off; chọn `Off` trên UI được lưu ở backend. Số trong blacklist khi check đang monitor ra `allow`, 0 điểm, `monitor_decision: warning`, và cửa sổ chi tiết trên trang Telemetry hiện "With monitored checks enforced: warning". |
 
 ## Chưa có test
 

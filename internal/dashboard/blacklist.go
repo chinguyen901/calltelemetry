@@ -158,6 +158,7 @@ func (c Config) registerListRoutes(mux *http.ServeMux) {
 		"GET feeds", "PUT feeds/{id}", "DELETE feeds/{id}",
 		"POST feeds/{id}/preview", "GET feeds/{id}/previews/{preview}", "POST feeds/{id}/import",
 		"GET check-modes", "PUT check-modes/{check}",
+		"GET rate-rules", "PUT rate-rules", "DELETE rate-rules",
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" /api/dashboard/"+path, c.forwardToBackend)

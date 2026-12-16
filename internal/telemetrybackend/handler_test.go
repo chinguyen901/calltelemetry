@@ -26,7 +26,7 @@ func newTestEngine(t *testing.T) *Engine {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dashboard := reporting.NewClient(nil, nil, "", logger) // no URLs: Submit is a no-op, no network calls
-	return NewEngine(blacklist, ratelimit.Limiter{}, ratelimit.InstanceGuard{}, useragent.NewMatcher(nil),
+	return NewEngine(blacklist, ratelimit.RedisCounter{}, useragent.NewMatcher(nil),
 		duration.Policy{MinSeconds: 1.5}, 30, 70, dashboard, logger)
 }
 

@@ -14,8 +14,7 @@ export const checkLabels: Record<string, { name: string; detail: string }> = {
   attestation: { name: 'Attestation', detail: 'Gateway (C) attestation.' },
   user_agent: { name: 'User-Agent', detail: 'Known scanner or attack tool.' },
   via: { name: 'Via headers', detail: 'Malformed, too many or listed hops.' },
-  call_rate: { name: 'Call rate', detail: 'Too many calls from one number or one IP. Uses Redis.' },
-  device_instance: { name: 'Device instance', detail: 'One device calling as many numbers. Uses Redis.' },
+  call_rate: { name: 'Call rate', detail: 'The call rate rules below. A rule can also have its own mode.' },
   duration: { name: 'Call duration', detail: 'Checked at hang-up: too short or too long.' },
 }
 

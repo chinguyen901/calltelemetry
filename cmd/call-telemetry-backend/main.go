@@ -26,7 +26,6 @@ import (
 	"calltelemetry/internal/telemetrybackend/reporting"
 	"calltelemetry/internal/telemetrybackend/useragent"
 	"calltelemetry/internal/telemetrybackend/via"
-	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -51,33 +50,24 @@ func run(path string, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	blacklist, feedManager, modeStore, closeStore, err := openBlacklist(ctx, config, logger)
+	blacklist, feedManager, stores, closeStore, err := openBlacklist(ctx, config, logger)
 	if err != nil {
 		return err
 	}
 	defer closeStore()
 	feeds.StartPublicRefresh(ctx, config.Blacklist.PublicFeedURL, time.Duration(config.Blacklist.RefreshSeconds)*time.Second, blacklist, logger)
 
-	client, err := openRedis(config.RedisAddress)
-	if err != nil {
-		return err
-	}
-	if client != nil {
+	var counter ratelimit.Counter = &ratelimit.MemoryCounter{MaxKeys: config.RateLimit.MaxMemoryKeys}
+	if config.RateLimit.Counter == "redis" {
+		client := ratelimit.NewClient(config.RedisAddress)
 		defer client.Close()
-	}
-	limiter := ratelimit.Limiter{
-		Client: client, WindowMillis: int64(config.RateLimit.WindowSeconds) * 1000,
-		CallerLimit: config.RateLimit.CallerLimit, IPLimit: config.RateLimit.IPLimit,
-	}
-	instances := ratelimit.InstanceGuard{
-		Client: client, WindowMillis: int64(config.InstanceFraud.WindowSeconds) * 1000,
-		DistinctCallerLimit: config.InstanceFraud.DistinctCallerLimit,
+		counter = ratelimit.RedisCounter{Client: client}
 	}
 
 	dashboard := reporting.NewClient([]string{config.DashboardURL}, config.AdditionalReportURLs,
 		os.Getenv("DASHBOARD_INGEST_TOKEN"), logger)
 	engine := telemetrybackend.NewEngine(
-		blacklist, limiter, instances, useragent.NewMatcher(config.UserAgent.Patterns),
+		blacklist, counter, useragent.NewMatcher(config.UserAgent.Patterns),
 		duration.Policy{MinSeconds: config.Duration.MinSeconds, MaxSeconds: config.Duration.MaxSeconds},
 		config.Scoring.VerifyAt, config.Scoring.WarningAt,
 		dashboard, logger,
@@ -85,9 +75,14 @@ func run(path string, logger *slog.Logger) error {
 	engine.Feeds = feedManager
 	engine.Via = via.Policy{MaxHops: config.Via.MaxHops}
 	engine.Timeouts = config.Timeouts()
-	if engine.Modes, err = modes.NewRegistry(ctx, telemetrybackend.ModeCheckNames, config.Checks.Modes, modeStore); err != nil {
+	engine.CountryCode = config.DefaultCountryCode
+	if engine.Modes, err = modes.NewRegistry(ctx, telemetrybackend.ModeCheckNames, config.Checks.Modes, stores.modes); err != nil {
 		return err
 	}
+	if engine.RateRules, err = ratelimit.NewRuleSet(ctx, config.RateRuleDefaults(), stores.rules, telemetrybackend.ReservedCode); err != nil {
+		return err
+	}
+	logger.Info("rate rules loaded", "counter", counter.Kind(), "rules", len(config.RateRuleDefaults()))
 
 	listener, err := net.Listen("tcp", config.ListenAddress)
 	if err != nil {
@@ -112,29 +107,37 @@ func run(path string, logger *slog.Logger) error {
 	}
 }
 
-// openBlacklist keeps the lists and the check modes in PostgreSQL when
+// stateStores keep what operators change at run time besides the lists.
+type stateStores struct {
+	modes modes.Store
+	rules ratelimit.Store
+}
+
+// openBlacklist keeps the lists, the check modes and the rate rules in
+// PostgreSQL when
 // SCREENING_DATABASE_URL is set, which also enables the third-party feeds,
 // and otherwise in the configured JSON files. The first start against an
 // empty database copies the blacklist file's entries over; from then on the
 // file is ignored.
 func openBlacklist(ctx context.Context, config telemetrybackend.Config, logger *slog.Logger) (
-	*lists.Blacklist, *feeds.Manager, modes.Store, func(), error) {
+	*lists.Blacklist, *feeds.Manager, stateStores, func(), error) {
 	file := lists.NewFileStore(config.Blacklist.File)
 	databaseURL := os.Getenv("SCREENING_DATABASE_URL")
 	if databaseURL == "" {
 		blacklist, err := lists.NewBlacklist(ctx, file, config.DefaultCountryCode)
-		return blacklist, nil, modes.NewFileStore(config.Checks.ModesFile), func() {}, err
+		stores := stateStores{modes: modes.NewFileStore(config.Checks.ModesFile), rules: ratelimit.NewFileStore(config.RateLimit.RulesFile)}
+		return blacklist, nil, stores, func() {}, err
 	}
 	store, err := postgres.Open(ctx, databaseURL)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, stateStores{}, nil, err
 	}
 	blacklist, feedManager, screening, err := openScreening(ctx, store, file, config, logger)
 	if err != nil {
 		store.Close()
-		return nil, nil, nil, nil, err
+		return nil, nil, stateStores{}, nil, err
 	}
-	return blacklist, feedManager, screening, store.Close, nil
+	return blacklist, feedManager, stateStores{modes: screening, rules: screening}, store.Close, nil
 }
 
 func openScreening(ctx context.Context, store *postgres.Store, file lists.EntryStore, config telemetrybackend.Config, logger *slog.Logger) (
@@ -158,11 +161,4 @@ func openScreening(ctx context.Context, store *postgres.Store, file lists.EntryS
 	}
 	feedManager, err := feeds.Start(ctx, blacklist, screening, logger)
 	return blacklist, feedManager, screening, err
-}
-
-func openRedis(address string) (*redis.Client, error) {
-	if address == "" {
-		return nil, nil
-	}
-	return ratelimit.NewClient(address), nil
 }

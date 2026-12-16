@@ -50,15 +50,14 @@ func hangingRedis(t *testing.T) *redis.Client {
 	return client
 }
 
-// F1: a stuck dependency cannot delay the decision. Both Redis checks time
-// out on their own timeout, every other check still reports, the gap is
+// F1: a stuck dependency cannot delay the decision. The Redis check times
+// out on its own timeout, every other check still reports, the gap is
 // shown as CHECK_INCOMPLETE (0 points), and the decision comes from the
 // checks that did finish.
 func TestStartChecksTimeOutWithoutDelayingDecision(t *testing.T) {
 	engine := newTestEngine(t)
 	client := hangingRedis(t)
-	engine.Limiter = ratelimit.Limiter{Client: client, WindowMillis: 60_000, CallerLimit: 10, IPLimit: 30}
-	engine.Instances = ratelimit.InstanceGuard{Client: client, WindowMillis: 60_000, DistinctCallerLimit: 3}
+	engine.Counter = ratelimit.RedisCounter{Client: client}
 	engine.Timeouts = Timeouts{Budget: 300 * time.Millisecond, Default: 40 * time.Millisecond}
 
 	started := time.Now()
@@ -73,13 +72,13 @@ func TestStartChecksTimeOutWithoutDelayingDecision(t *testing.T) {
 	if elapsed > 200*time.Millisecond {
 		t.Fatalf("decision took %v with 40ms check timeouts", elapsed)
 	}
-	if verdict.Checks[CheckCallRate] != "timeout" || verdict.Checks[CheckDeviceInstance] != "timeout" {
-		t.Fatalf("checks %v, want both Redis checks timed out", verdict.Checks)
+	if verdict.Checks[CheckCallRate] != "timeout" {
+		t.Fatalf("checks %v, want the Redis check timed out", verdict.Checks)
 	}
 	if verdict.Checks[CheckNumberBlacklist] != "match" || verdict.Decision != DecisionWarning {
 		t.Fatalf("checks %v decision %s, want the blacklist match to still decide", verdict.Checks, verdict.Decision)
 	}
-	if got := findingCodes(verdict); !slices.Equal(got, []string{"NUMBER_BLACKLIST_MATCH", "CHECK_INCOMPLETE", "CHECK_INCOMPLETE"}) {
+	if got := findingCodes(verdict); !slices.Equal(got, []string{"NUMBER_BLACKLIST_MATCH", "CHECK_INCOMPLETE"}) {
 		t.Fatalf("findings %v", got)
 	}
 	if verdict.Score != 100 || verdict.EvaluationMS > 200 {
@@ -91,7 +90,7 @@ func TestStartChecksTimeOutWithoutDelayingDecision(t *testing.T) {
 func TestStartChecksPerCheckTimeoutOverride(t *testing.T) {
 	engine := newTestEngine(t)
 	client := hangingRedis(t)
-	engine.Limiter = ratelimit.Limiter{Client: client, WindowMillis: 60_000}
+	engine.Counter = ratelimit.RedisCounter{Client: client}
 	engine.Timeouts = Timeouts{Budget: 300 * time.Millisecond, Default: 20 * time.Millisecond,
 		PerCheck: map[string]time.Duration{CheckCallRate: 120 * time.Millisecond}}
 	started := time.Now()

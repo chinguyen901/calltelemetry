@@ -13,6 +13,7 @@ import (
 	"calltelemetry/internal/telemetrybackend/feeds"
 	"calltelemetry/internal/telemetrybackend/lists"
 	"calltelemetry/internal/telemetrybackend/modes"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -28,7 +29,7 @@ func TestScreeningStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer setup.Close(context.Background())
-	for _, name := range []string{"001_evaluation.sql", "005_screening.sql", "007_check_modes.sql"} {
+	for _, name := range []string{"001_evaluation.sql", "005_screening.sql", "007_check_modes.sql", "008_rate_rules.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		if err != nil {
 			t.Fatal(err)
@@ -146,5 +147,33 @@ func TestScreeningStorage(t *testing.T) {
 	}
 	if err := screening.SaveMode(ctx, "via", "loud"); err == nil {
 		t.Fatal("the database must reject an unknown mode")
+	}
+
+	// Rate rules: none saved until a save, an empty list is a saved list,
+	// tenants are separate, and a reset forgets the list.
+	if _, saved, err := screening.LoadRules(ctx); err != nil || saved {
+		t.Fatalf("fresh tenant: saved %v, %v", saved, err)
+	}
+	rules := ratelimit.LegacyRules(60, 10, 30, 60, 3)
+	if err := screening.SaveRules(ctx, rules); err != nil {
+		t.Fatal(err)
+	}
+	if err := screening.SaveRules(ctx, rules[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, saved, err := screening.LoadRules(ctx); err != nil || !saved || len(loaded) != 1 || loaded[0] != rules[0] {
+		t.Fatalf("saved rules = %+v, %v, %v", loaded, saved, err)
+	}
+	if err := other.SaveRules(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, saved, err := other.LoadRules(ctx); err != nil || !saved || len(loaded) != 0 {
+		t.Fatalf("other tenant's empty list = %+v, %v, %v", loaded, saved, err)
+	}
+	if err := screening.ResetRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, saved, err := screening.LoadRules(ctx); err != nil || saved {
+		t.Fatalf("after reset: saved %v, %v", saved, err)
 	}
 }

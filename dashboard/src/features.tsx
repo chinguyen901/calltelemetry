@@ -13,6 +13,7 @@ import { QueryMessage, RefreshError } from './components'
 import { useCanEdit } from './account'
 import { AllowlistPanel, FeedsPanel } from './lists'
 import { CheckModesPanel, ModeBadge, summarizeModes } from './modes'
+import { RateRulesPanel } from './rates'
 import './features.css'
 
 const kinds = { number: 'Caller number', domain: 'SIP domain' } as const
@@ -50,6 +51,7 @@ function TelemetryFeaturesScreen() {
         <QueryMessage loading={config.isPending} error={config.error} retry={() => void config.refetch()} />
       </section>}
     <CheckModesPanel />
+    <RateRulesPanel />
     <FeedsPanel />
     {canEdit ? <BlacklistImportPanel /> : null}
     <AllowlistPanel />
@@ -180,11 +182,7 @@ function TelemetryConfigPanel({ data }: { data: BackendConfig }) {
     },
     {
       name: 'Call rate', icon: AudioLines, checks: ['call_rate'],
-      detail: `Flags more than ${data.rate_limit.caller_limit} calls from the same number, or ${data.rate_limit.ip_limit} from the same source IP, within ${data.rate_limit.window_seconds}s.`,
-    },
-    {
-      name: 'Device instance (+sip.instance)', icon: Fingerprint, checks: ['device_instance'],
-      detail: `Flags one device placing calls as more than ${data.instance_fraud.distinct_caller_limit} distinct numbers within ${data.instance_fraud.window_seconds}s.`,
+      detail: `${data.rate_limit.rules} rate rule(s), such as calls per number, calls per source IP or numbers per device, counted ${data.rate_limit.counter === 'redis' ? 'in Redis' : 'in memory'}. See Call rate rules below.`,
     },
     {
       name: 'Call duration', icon: Clock, checks: ['duration'],

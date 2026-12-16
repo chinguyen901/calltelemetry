@@ -191,14 +191,21 @@ checks) → reuses `dashboard-api`'s `/api/dashboard/telemetry` endpoint → das
   local network only), `checks.go` (the 8 start-of-call checks as closures, run concurrently by
   `runner/` under per-check timeouts and a total `checks.budget_ms`; a check that times out or fails
   reports `timeout`/`failed` plus a 0-point `CHECK_INCOMPLETE` and never delays the decision),
-  `listapi.go` (list/feed routes), `modeapi.go` (check-mode routes), `event.go` (events, `Verdict`, the per-code scoring table),
-  `config.go`. Sub-packages never import the root; only `feeds` imports `lists`, and the file stores import `jsonfile`.
+  `listapi.go` (list/feed routes), `modeapi.go` (check-mode routes), `rateapi.go` (rate-rule routes), `event.go` (events, `Verdict`, the per-code scoring table),
+  `config.go`. Sub-packages never import the root; only `feeds` imports `lists`, the file stores import `jsonfile`,
+  and `ratelimit` imports `modes`.
   - `lists/` — in-memory blacklist/allowlist/feed matching (every write is saved to an `EntryStore`
     before it applies), JSON-file store, number matching via `default_country_code`.
   - `feeds/` — fixed catalog of third-party IP sources and their parsers (no user-supplied URLs),
     SSRF-guarded download, preview → CSV → import, auto-refresh, expiry; also `public_feed_url`.
-  - `ratelimit/` — Redis sliding window (mirrors `internal/detectors/velocity`'s technique, simplified to
-    two independent counters: caller number and source IP) plus the SIP-instance distinct-caller guard.
+  - `ratelimit/` — call rate rules (`Rule`: count calls, or distinct values of a second field, per
+    `caller`/`called`/`source_ip`/`sip_instance`/`user_agent` in a sliding window; over `threshold` →
+    the rule's own `code` and `points`, own off/monitor/enforce mode), evaluated by the `call_rate`
+    check. Counter is Redis (one Lua round trip for all rules, mirrors `internal/detectors/velocity`)
+    or in-memory (`MemoryCounter`, bounded). Defaults come from `rate_rules` or, without it, the legacy
+    `rate_limit`/`instance_fraud` limits (same codes as the old fixed checks; `device_instance` is now
+    the `INSTANCE_MULTIPLE_CALLERS` rule). Operators replace the list on the dashboard (`RuleSet`,
+    saved to `rate-rules.json` or `migrations/008_rate_rules.sql`; reset returns to the config).
     `NewClient` sets `ContextTimeoutEnabled` — without it go-redis ignores context deadlines and the
     per-check timeouts do nothing.
   - `runner/` — generic concurrent check runner (mirrors `internal/evaluation.Runner`).
@@ -232,7 +239,8 @@ checks) → reuses `dashboard-api`'s `/api/dashboard/telemetry` endpoint → das
 - `internal/postgres/calls.go` — call history, one row per call (`migrations/006_dashboard_accounts.sql`).
   Call-IDs are caller-controlled, so a report only completes a call that is still open.
 - `dashboard/src/account.tsx` — sign-in form, Account page, and `useCanEdit` for hiding controls.
-- `dashboard/src/lists.tsx` — the third-party source and allowlist panels on "Features & rules".
+- `dashboard/src/lists.tsx` — the third-party source and allowlist panels on "Features & rules";
+  `modes.tsx` and `rates.tsx` — the check-mode and call-rate-rule panels on the same page.
 - `examples/asterisk-demo/` — Asterisk config (`pjsip.conf`, `extensions.conf`), per-check SIPp scenarios
   and a runnable reference (`run-all-checks.sh`), and deployment packaging (`package.sh` builds static
   binaries + the dashboard's static build into `dist/call-telemetry-package/`; `install.sh` + the

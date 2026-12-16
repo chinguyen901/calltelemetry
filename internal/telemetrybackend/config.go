@@ -13,6 +13,7 @@ import (
 
 	"calltelemetry/internal/telemetrybackend/lists"
 	"calltelemetry/internal/telemetrybackend/modes"
+	"calltelemetry/internal/telemetrybackend/ratelimit"
 )
 
 type blacklistSettings struct {
@@ -21,10 +22,22 @@ type blacklistSettings struct {
 	RefreshSeconds int    `json:"refresh_seconds"`
 }
 
+// rateLimitSettings chooses where rate rules count. WindowSeconds,
+// CallerLimit and IPLimit predate rate_rules: without rate_rules they (and
+// instance_fraud) still build the three default rules.
 type rateLimitSettings struct {
 	WindowSeconds int `json:"window_seconds"`
 	CallerLimit   int `json:"caller_limit"`
 	IPLimit       int `json:"ip_limit"`
+	// Counter is "redis" or "memory"; empty picks redis when redis_address
+	// is set and memory otherwise.
+	Counter string `json:"counter"`
+	// MaxMemoryKeys bounds the memory counter's windows.
+	MaxMemoryKeys int `json:"max_memory_keys"`
+	// RulesFile keeps the rules an operator saves when PostgreSQL is not
+	// configured. A relative path is resolved against the configuration
+	// file's directory.
+	RulesFile string `json:"rules_file"`
 }
 
 type instanceFraudSettings struct {
@@ -88,6 +101,57 @@ type Config struct {
 	UserAgent            userAgentSettings     `json:"user_agent"`
 	Checks               checkSettings         `json:"checks"`
 	Via                  viaSettings           `json:"via"`
+	// RateRules are the call_rate check's default rules. Leave it out to
+	// derive them from rate_limit and instance_fraud.
+	RateRules *[]ratelimit.Rule `json:"rate_rules"`
+}
+
+// DefaultRateRules are the rules of a configuration from before rate rules
+// existed: 10 calls per number and 30 per source IP in 60 s, and 3 numbers
+// per device in 60 s.
+func DefaultRateRules() []ratelimit.Rule { return ratelimit.LegacyRules(60, 10, 30, 60, 3) }
+
+// RateRuleDefaults returns the configured default rate rules.
+func (c Config) RateRuleDefaults() []ratelimit.Rule {
+	if c.RateRules != nil {
+		return *c.RateRules
+	}
+	return ratelimit.LegacyRules(c.RateLimit.WindowSeconds, c.RateLimit.CallerLimit, c.RateLimit.IPLimit,
+		c.InstanceFraud.WindowSeconds, c.InstanceFraud.DistinctCallerLimit)
+}
+
+func (c *Config) validateRateLimit(legacyLimits bool) error {
+	if c.RateRules != nil {
+		if legacyLimits {
+			return errors.New("rate_rules replaces the limits in rate_limit and instance_fraud: set one or the other")
+		}
+		rules, err := ratelimit.Validate(*c.RateRules, ReservedCode)
+		if err != nil {
+			return fmt.Errorf("rate_rules: %w", err)
+		}
+		c.RateRules = &rules
+	}
+	switch c.RateLimit.Counter {
+	case "":
+		c.RateLimit.Counter = "memory"
+		if c.RedisAddress != "" {
+			c.RateLimit.Counter = "redis"
+		}
+	case "redis":
+		if c.RedisAddress == "" {
+			return errors.New(`rate_limit.counter "redis" needs redis_address`)
+		}
+	case "memory":
+	default:
+		return errors.New(`rate_limit.counter must be "redis" or "memory"`)
+	}
+	if c.RateLimit.MaxMemoryKeys == 0 {
+		c.RateLimit.MaxMemoryKeys = ratelimit.DefaultMaxMemoryKeys
+	}
+	if c.RateLimit.MaxMemoryKeys < 1000 || c.RateLimit.MaxMemoryKeys > 10_000_000 {
+		return errors.New("rate_limit.max_memory_keys must be between 1000 and 10000000")
+	}
+	return nil
 }
 
 const maxCheckBudget = 1500 * time.Millisecond
@@ -123,7 +187,7 @@ func (c *Config) validateChecks() error {
 	}
 	for name, ms := range c.Checks.TimeoutsMS {
 		if !slices.Contains(CheckNames, name) {
-			return fmt.Errorf("checks.timeouts_ms: unknown check %q", name)
+			return unknownCheck("checks.timeouts_ms", name)
 		}
 		if ms < 1 || ms > c.Checks.BudgetMS {
 			return fmt.Errorf("checks.timeouts_ms.%s must be between 1 and checks.budget_ms", name)
@@ -131,7 +195,7 @@ func (c *Config) validateChecks() error {
 	}
 	for name, mode := range c.Checks.Modes {
 		if !slices.Contains(ModeCheckNames, name) {
-			return fmt.Errorf("checks.modes: unknown check %q", name)
+			return unknownCheck("checks.modes", name)
 		}
 		if _, err := modes.Parse(string(mode)); err != nil {
 			return fmt.Errorf("checks.modes.%s: %w", name, err)
@@ -144,6 +208,13 @@ func (c *Config) validateChecks() error {
 		return errors.New("via.max_hops must be between 1 and 20")
 	}
 	return nil
+}
+
+func unknownCheck(setting, name string) error {
+	if name == "device_instance" {
+		return fmt.Errorf("%s: device_instance is now a rate rule (INSTANCE_MULTIPLE_CALLERS) of the call_rate check; give that rule a mode instead", setting)
+	}
+	return fmt.Errorf("%s: unknown check %q", setting, name)
 }
 
 // LoadConfig reads and validates the backend configuration at path,
@@ -179,6 +250,12 @@ func LoadConfig(path string) (Config, error) {
 		config.Checks.ModesFile = "check-modes.json"
 	}
 	config.Checks.ModesFile = resolvePath(dir, config.Checks.ModesFile)
+	if config.RateLimit.RulesFile == "" {
+		config.RateLimit.RulesFile = "rate-rules.json"
+	}
+	config.RateLimit.RulesFile = resolvePath(dir, config.RateLimit.RulesFile)
+	legacyLimits := config.RateLimit.WindowSeconds != 0 || config.RateLimit.CallerLimit != 0 || config.RateLimit.IPLimit != 0 ||
+		config.InstanceFraud != (instanceFraudSettings{})
 
 	if config.ListenAddress == "" {
 		config.ListenAddress = "127.0.0.1:9070"
@@ -222,6 +299,9 @@ func LoadConfig(path string) (Config, error) {
 	if err := config.validateChecks(); err != nil {
 		return config, err
 	}
+	if err := config.validateRateLimit(legacyLimits); err != nil {
+		return config, err
+	}
 	return config, nil
 }
 
@@ -230,15 +310,12 @@ func LoadConfig(path string) (Config, error) {
 // trunk/rule engine here, just the fixed checks this demo always runs plus
 // their configured limits.
 type ConfigSummary struct {
+	// RateLimit says where the rate rules count and how many are in effect;
+	// GET /v1/rate-rules lists them.
 	RateLimit struct {
-		WindowSeconds int `json:"window_seconds"`
-		CallerLimit   int `json:"caller_limit"`
-		IPLimit       int `json:"ip_limit"`
+		Counter string `json:"counter"`
+		Rules   int    `json:"rules"`
 	} `json:"rate_limit"`
-	InstanceFraud struct {
-		WindowSeconds       int `json:"window_seconds"`
-		DistinctCallerLimit int `json:"distinct_caller_limit"`
-	} `json:"instance_fraud"`
 	Scoring struct {
 		VerifyAt  int `json:"verify_at"`
 		WarningAt int `json:"warning_at"`

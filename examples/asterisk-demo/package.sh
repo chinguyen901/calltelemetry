@@ -40,7 +40,8 @@ cp "$demo_dir/systemd/"*.service "$out/systemd/"
 cp "$demo_dir/install.sh" "$demo_dir/setup-database.sh" "$out/"
 mkdir -p "$out/migrations"
 cp "$repo_root/migrations/001_evaluation.sql" "$repo_root/migrations/005_screening.sql" \
-  "$repo_root/migrations/006_dashboard_accounts.sql" "$repo_root/migrations/007_check_modes.sql" "$out/migrations/"
+  "$repo_root/migrations/006_dashboard_accounts.sql" "$repo_root/migrations/007_check_modes.sql" \
+  "$repo_root/migrations/008_rate_rules.sql" "$out/migrations/"
 cp "$demo_dir/DEPLOY.md" "$out/README.md"
 chmod +x "$out/install.sh" "$out/setup-database.sh" "$out/bin/"*
 

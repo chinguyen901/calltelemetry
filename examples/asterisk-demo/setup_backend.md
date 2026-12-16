@@ -112,6 +112,11 @@ File: `/opt/call-telemetry/config/backend.config.json` (cài sẵn từ gói, s�
 }
 ```
 
+- `rate_limit` + `instance_fraud`: tạo ra 3 rule call rate mặc định (số gọi, IP nguồn, thiết bị).
+  Muốn tự định nghĩa thì thay bằng mảng `rate_rules` (xem `TELEMETRY_SCHEMA.md`), hoặc sửa trực tiếp
+  trên trang "Features & rules" → "Call rate rules" (lưu vào PostgreSQL hoặc `rate-rules.json`).
+  `rate_limit.counter`: `"redis"` hoặc `"memory"`; để trống thì dùng Redis khi có `redis_address`,
+  nếu không thì đếm trong bộ nhớ (mất khi restart).
 - `rate_limit`/`duration`: ngưỡng demo rất thấp để test nhanh — **chỉnh lại theo traffic thật**
   trước khi dùng nghiêm túc (vd `caller_limit`/`ip_limit` cao hơn, `min_seconds` tuỳ loại hình gọi).
 - `checks`: các check đầu cuộc gọi chạy **song song**. Mỗi check có tối đa `timeout_ms` ms

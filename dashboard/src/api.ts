@@ -365,9 +365,41 @@ export function setCheckMode(check: string, mode: CheckMode) {
   return send<{ check: string; mode: CheckMode }>(`check-modes/${encodeURIComponent(check)}`, 'PUT', { mode })
 }
 
+export type RateRule = {
+  code: string
+  name: string
+  dimension: string
+  distinct?: string
+  window_seconds: number
+  threshold: number
+  points: number
+  mode: CheckMode
+}
+
+export type RateRulesView = {
+  rules: RateRule[]
+  saved: boolean
+  defaults: RateRule[]
+  counter: string
+  dimensions: string[]
+  distinct_fields: string[]
+}
+
+export const rateRulesQuery = queryOptions({
+  queryKey: ['rate-rules'],
+  queryFn: ({ signal }) => read<RateRulesView>('rate-rules', signal),
+})
+
+export function saveRateRules(rules: RateRule[]) {
+  return send<RateRulesView>('rate-rules', 'PUT', { rules })
+}
+
+export function resetRateRules() {
+  return send<RateRulesView>('rate-rules', 'DELETE', {})
+}
+
 export type BackendConfig = {
-  rate_limit: { window_seconds: number; caller_limit: number; ip_limit: number }
-  instance_fraud: { window_seconds: number; distinct_caller_limit: number }
+  rate_limit: { counter: string; rules: number }
   scoring: { verify_at: number; warning_at: number }
   duration: { min_seconds: number; max_seconds: number }
   user_agent_pattern_count: number

@@ -6,6 +6,25 @@ chi tiết nằm trong file `docs/features/` hoặc `docs/architecture/` đượ
 ## [Chưa phát hành]
 
 ### Thêm
+- F3 Rule call rate: check `call_rate` áp dụng một danh sách rule tổng quát — đếm cuộc gọi (hoặc số
+  giá trị khác nhau) theo `caller`/`called`/`source_ip`/`sip_instance`/`user_agent` trong cửa sổ
+  trượt, vượt `threshold` thì cộng `points` của rule dưới `code` của rule; mỗi rule có chế độ riêng.
+  Sửa trên trang "Features & rules" (panel "Call rate rules", quyền operator) hoặc
+  `GET/PUT/DELETE /v1/rate-rules`; lưu PostgreSQL (migration `008_rate_rules.sql`) hoặc
+  `rate-rules.json`. Bộ đếm Redis hoặc in-memory (`rate_limit.counter`); không có Redis thì đếm
+  trong bộ nhớ thay vì báo `unavailable`. ([0005](docs/features/0005-call-rate-rules.md))
+
+### Thay đổi
+- Check `device_instance` được gộp vào `call_rate` thành rule mặc định `INSTANCE_MULTIPLE_CALLERS`
+  (cùng mã, điểm và ngưỡng); `checks.device_instance` không còn trong verdict. Cấu hình cũ
+  (`rate_limit`, `instance_fraud`) vẫn chạy và sinh ra 3 rule mặc định. Bộ đếm Redis dùng key mới,
+  nên số đếm bắt đầu lại từ 0 khi cập nhật.
+- `/healthz` của backend có thêm `rate_counter`; `/v1/config` báo `rate_limit.counter` và số rule
+  thay cho các ngưỡng cố định.
+
+## 40b9d76 — 2026-12-14 (F2)
+
+### Thêm
 - F2 Off/Monitor/Enforce: mỗi check của backend Asterisk (8 check đầu cuộc gọi + `duration`) có chế
   độ `enforce` (tính điểm), `monitor` (chạy và ghi finding với `"mode": "monitor"` nhưng không tính
   điểm; verdict có `monitor_score`/`monitor_decision`) hoặc `off` (không chạy, không đếm Redis).

@@ -1,10 +1,12 @@
-// Package jsonfile writes the backend's small JSON state files atomically:
-// a reader sees either the old file or the new one, never a partial write.
+// Package jsonfile reads and writes the backend's small JSON state files.
+// Writes are atomic: a reader sees either the old file or the new one,
+// never a partial write.
 package jsonfile
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,4 +54,20 @@ func Write(path string, value any) error {
 		return fmt.Errorf("replace %s: %w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// Read decodes the JSON file at path into value. A missing file is not an
+// error: found reports whether there was one.
+func Read(path string, value any) (found bool, err error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	if err := json.Unmarshal(raw, value); err != nil {
+		return false, fmt.Errorf("decode %s: %w", filepath.Base(path), err)
+	}
+	return true, nil
 }
